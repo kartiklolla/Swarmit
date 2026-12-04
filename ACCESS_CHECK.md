@@ -10,3 +10,6 @@ Looking forward to meet you all! (do respond about the gpu thing if you see thx)
 
 My laptop cant handle running a model locally :(, communicating thru commits is kinda big brain. but yeah i agree, lets all cook up some ideas and discuss in the morning
 
+oh :( 
+it's okay we'll figure something out tmrw. It would be helpful if it is there but not really necessary. We can use groq or something else as well.
+
