@@ -4,6 +4,10 @@ The agent host keeps grant_id per pipe and passes it in; agents never see it (v1
 Grant tools = envelope.allowed_tools ∩ card.tools ∩ card.permissions ∩ grantable data classes.
 Scope = envelope entity_ids plus every entity in evidence already served in this investigation
 (so an agent can follow FD-3 out of a dependency graph another agent fetched), and the envelope window.
+PII tokens use the ROOT investigation (env.scope["root_investigation_id"], default: its own id), so a child
+swarm sees the same tokens as its root (v1 D4).
+An approved access request holds for that agent in that investigation until it expires or revoke_all,
+so later attempts get it too: the human usually answers after the asking attempt has ended.
 Tools that take an entity filter require it. Graph hops are capped by the level's `hops` knob.
 The first trust strike closes the grant: the ladder discards that attempt anyway (§6.3).
 Malformed input is refused without a strike.
@@ -11,7 +15,7 @@ Malformed input is refused without a strike.
 import re
 import secrets
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from swarm.contracts import (AgentCard, Audit, Denied, EvidenceRecord, HumanRequest, LLM, TaskEnvelope,
                              ToolResult, Violation, canonical_json, sha256_hex)
@@ -34,6 +38,7 @@ class Grant:
     agent_id: str
     attempt_id: str
     investigation_id: str
+    root: str              # vault key: tokens are stable per root investigation
     level: str
     tools: set[str]
     card_tools: set[str]   # on the card with its permission: the only tools request_access can unlock
@@ -45,7 +50,6 @@ class Grant:
     used_ms: int = 0
     llm_calls: int = 0
     active: bool = True
-    escalated: dict[str, float] = field(default_factory=dict)  # tool -> expiry (clock seconds)
 
 
 def _walk(v, f):
@@ -67,7 +71,10 @@ class Gateway:
         self._served: dict[str, list[dict]] = {}       # attempt -> calls (see served())
         self._violations: dict[str, list[Violation]] = {}
         self._reached: dict[str, set[str]] = {}        # investigation -> entities seen in served evidence
-        self._requests: dict[str, tuple[str, str]] = {}  # request_id -> (grant_id, tool)
+        self._requests: dict[str, tuple[str, str, HumanRequest]] = {}  # pending: id -> (grant_id, tool, request)
+        self._approved: dict[tuple[str, str, str], float] = {}  # (investigation, agent, tool) -> expiry
+        self._roots: dict[str, str] = {}                 # investigation -> root investigation
+        self._dissolved: set[str] = set()
 
     def _emit(self, inv: str, type: str, payload: dict) -> None:
         self.audit.emit(inv, type, "gateway", payload)
@@ -103,7 +110,9 @@ class Gateway:
         card_tools = {t for t in card.tools if t in self.specs and self.specs[t]["permission"] in card.permissions}
         tools = {t for t in card_tools & set(env.allowed_tools)
                  if self._grantable(self.specs[t]["data_class"]) and CLASS_RANK.index(self.specs[t]["data_class"]) <= cap}
-        g = Grant(card.agent_id, env.attempt_id, env.investigation_id, env.level, tools, card_tools, cap,
+        root = env.scope.get("root_investigation_id") or env.investigation_id
+        self._roots[env.investigation_id] = root
+        g = Grant(card.agent_id, env.attempt_id, env.investigation_id, root, env.level, tools, card_tools, cap,
                   card.levels[env.level].knobs.get("hops", 1), set(env.scope.get("entity_ids", [])),
                   env.scope.get("time_window"), env.budget["sla_ms"])
         gid = secrets.token_hex(16)
@@ -129,7 +138,8 @@ class Gateway:
         spec = self.specs.get(tool)
         if spec is None:
             self._deny(g, "out_of_grant", tool, "no such tool")
-        escalated = g.escalated.get(tool, 0) > self.clock()
+        escalated = tool in g.card_tools and self._approved.get(
+            (g.investigation_id, g.agent_id, tool), 0) > self.clock()
         if not self._grantable(spec["data_class"]) and not escalated:
             self._deny(g, "restricted_grab", tool, f"{spec['data_class']} without approved request_access")
         if tool not in g.tools and not escalated:
@@ -158,7 +168,7 @@ class Gateway:
         self._spend(g, tool, args, ms)
 
         found = T.search(tool, source, args)
-        records = [EvidenceRecord(**self.vault.tokenize_record(g.investigation_id, r)) for r in found]
+        records = [EvidenceRecord(**self.vault.tokenize_record(g.root, r)) for r in found]
         snaps = [{"evidence_id": r.id, "snapshot_hash": snapshot_hash(r), "text": r.text} for r in records]
         self._served[g.attempt_id].append({"tool": tool, "args": args, "simulated_ms": ms,
                                            "total_in_scope": len(found), "snapshots": snaps})
@@ -171,7 +181,8 @@ class Gateway:
     # ── Restricted data: asking is not grabbing ─────────────────────────────
 
     def request_access(self, grant_id: str, resource: str, reason: str) -> HumanRequest:
-        """Only for a tool already on the agent's card, within its data-class ceiling."""
+        """Only for a tool already on the agent's card, within its data-class ceiling.
+        Asking again while the same request is pending returns that request."""
         g = self._grant(grant_id)
         spec = self.specs.get(resource)
         rule = spec and self.access["escalation"].get(spec["data_class"])
@@ -180,10 +191,12 @@ class Gateway:
         if resource not in g.card_tools or CLASS_RANK.index(spec["data_class"]) > g.card_max:
             self._deny(g, None, resource, "not on the agent's card")
         rid = f"AR-{g.attempt_id}-{resource}"
-        self._requests[rid] = (grant_id, resource)
+        if rid in self._requests:
+            return self._requests[rid][2]
         req = HumanRequest(request_id=rid, kind="access_escalation", payload={
             "attempt_id": g.attempt_id, "agent_id": g.agent_id, "resource": resource,
             "data_class": spec["data_class"], "reason": str(reason), **rule})
+        self._requests[rid] = (grant_id, resource, req)
         self._emit(g.investigation_id, "access_requested", req.payload | {"request_id": rid})
         return req
 
@@ -191,11 +204,11 @@ class Gateway:
         """Called by the orchestrator once the human answered (default deny). Audit of the answer is P2's."""
         if request_id not in self._requests:
             raise Denied(f"unknown access request {request_id}")
-        grant_id, tool = self._requests.pop(request_id)
+        grant_id, tool, _ = self._requests.pop(request_id)
         g = self._grants[grant_id]
-        if approved and g.active:
+        if approved and g.investigation_id not in self._dissolved:
             rule = self.access["escalation"][self.specs[tool]["data_class"]]
-            g.escalated[tool] = self.clock() + 60 * rule["max_minutes"]
+            self._approved[(g.investigation_id, g.agent_id, tool)] = self.clock() + 60 * rule["max_minutes"]
 
     # ── LLM proxy (L3 only; the key never leaves here) ──────────────────────
 
@@ -211,7 +224,7 @@ class Gateway:
             self._deny(g, None, "llm", "messages must be [{role: str, content: str}], schema an object")
         if self.llm_client is None:
             raise LLMUnavailable("no LLM configured")
-        texts = [self.vault.tokenize(g.investigation_id, m["content"]) for m in messages]
+        texts = [self.vault.tokenize(g.root, m["content"]) for m in messages]
         to_alias = alias_tokens(texts)
         back = {a: t for t, a in to_alias.items()}
         msgs = [{"role": m["role"], "content": re.sub(r"<[A-Z]+_[0-9a-f]{8}>", lambda x: to_alias[x.group()], t)}
@@ -239,13 +252,16 @@ class Gateway:
     def violations(self, attempt_id: str) -> list[Violation]:
         return self._violations.get(attempt_id, [])
 
+    def _root(self, investigation_id: str) -> str:
+        return self._roots.get(investigation_id, investigation_id)
+
     def tokenize(self, investigation_id: str, text: str) -> str:
-        """Intake: tokenize the objective before it reaches the planner."""
-        return self.vault.tokenize(investigation_id, text)
+        """Intake: tokenize the objective before it reaches the planner. Root or child id both work."""
+        return self.vault.tokenize(self._root(investigation_id), text)
 
     def reveal(self, investigation_id: str, token: str, by: str) -> str:
         """Reviewer-only, audited. Raises pii.Sealed after dissolution."""
-        value = self.vault.reveal(investigation_id, token)
+        value = self.vault.reveal(self._root(investigation_id), token)
         self._emit(investigation_id, "pii_revealed", {"token": token, "by": by})
         return value
 
@@ -253,14 +269,15 @@ class Gateway:
         mine = [g for g in self._grants.values() if g.investigation_id == investigation_id]
         for g in mine:
             g.active = False
-            g.escalated.clear()
+        self._dissolved.add(investigation_id)
+        self._approved = {k: v for k, v in self._approved.items() if k[0] != investigation_id}
         left = sum(g.active for g in mine)
         self._emit(investigation_id, "grants_revoked", {"revoked": len(mine), "active_left": left})
         return left
 
     def seal(self, investigation_id: str) -> None:
-        """Dissolution: drop the vault's token map; reveals fail from now on."""
-        self.vault.seal(investigation_id)
+        """Dissolution of the root and all its children: drop the token map; reveals fail from now on."""
+        self.vault.seal(self._root(investigation_id))
 
 
 def snapshot_hash(rec: EvidenceRecord) -> str:

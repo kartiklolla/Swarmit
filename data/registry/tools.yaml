@@ -65,11 +65,11 @@ tools:
     base_ms: 50
     per_record_ms: 2
 
-  changes.search:
+  changes.search:              # change history is configuration state: no time window
     source: changes
     data_class: internal
     permission: read:changes
-    args: [entity_ids, window]
+    args: [entity_ids]
     base_ms: 50
     per_record_ms: 2
 
