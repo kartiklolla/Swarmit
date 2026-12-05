@@ -37,16 +37,30 @@ interface TopBarProps {
   decisionHash: string | null
   streaming: boolean
   mock: boolean
+  title?: string
+  backTo?: string
+  backLabel?: string
 }
 
-export function TopBar({ state, objective, decisionHash, streaming, mock }: TopBarProps) {
+export function TopBar({
+  state, objective, decisionHash, streaming, mock,
+  title = "AgentBazaar", backTo, backLabel = "AgentBazaar",
+}: TopBarProps) {
   return (
     <header className="flex shrink-0 items-center gap-4 border-b border-border bg-panel px-5 py-3">
       <Link to="/" className="text-[0.875rem] text-foreground" aria-label="Home">
         <Logo />
       </Link>
       <div className="h-5 w-px bg-border" />
-      <h1 className="display shrink-0 text-[1.375rem] tracking-[-0.04em]">AgentBazaar</h1>
+      <h1 className="display shrink-0 text-[1.375rem] tracking-[-0.04em]">{title}</h1>
+      {backTo && (
+        <Link
+          to={backTo}
+          className="shrink-0 text-[0.8125rem] text-muted-foreground transition-colors hover:text-foreground"
+        >
+          ← {backLabel}
+        </Link>
+      )}
 
       {objective && (
         <Tooltip>

@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { EVENT_TYPES, api, eventsUrl, reportError } from "@/lib/api"
 import type { AgentRow, Investigation, SwarmEvent } from "@/lib/api"
-import { MOCK_AGENTS, MOCK_FRAMES, MOCK_ID } from "@/mock/demo"
+import { MOCK_AGENTS, MOCK_FINAL_FRAMES, MOCK_FRAMES, MOCK_ID, MOCK_PATHS, mockReviewed } from "@/mock/demo"
 
 export interface Live {
   investigation: Investigation | null
@@ -10,16 +10,23 @@ export interface Live {
   streaming: boolean
   isMock: boolean
   answer: (requestId: string, decision: "approve" | "deny") => Promise<void>
+  review: (
+    id: string,
+    body: { decision: ReviewDecision; by: string; note?: string; insight_hash?: string | null },
+  ) => Promise<{ child_id: string | null }>
 }
+
+export type ReviewDecision = "approve" | "reject" | "further"
 
 const MOCK_TIMEOUT_MS = 30_000
 
-function useMockDriver(active: boolean): Live {
+function useMockDriver(active: boolean, instant: boolean): Live {
   const [index, setIndex] = useState(0)
   const [branch, setBranch] = useState<"approve" | "deny" | null>(null)
   const [done, setDone] = useState(false)
   const branchRef = useRef<"approve" | "deny" | null>(null)
   const timers = useRef<number[]>([])
+  const [reviewed, setReviewed] = useState<ReviewDecision | null>(null)
 
   const answer = useCallback(async (_requestId: string, decision: "approve" | "deny") => {
     branchRef.current = decision
@@ -27,7 +34,7 @@ function useMockDriver(active: boolean): Live {
   }, [])
 
   useEffect(() => {
-    if (!active) return
+    if (!active || instant) return
     let cancelled = false
     let i = 0
     branchRef.current = null
@@ -43,16 +50,12 @@ function useMockDriver(active: boolean): Live {
 
     const step = () => {
       if (cancelled) return
-      if (i >= MOCK_FRAMES.length) {
+      if (i >= (branchRef.current ? MOCK_PATHS[branchRef.current] : MOCK_FRAMES).length) {
         setDone(true)
         return
       }
-      const frame = MOCK_FRAMES[i]
-      if (frame.branch && frame.branch !== branchRef.current) {
-        push(i + 1)
-        timers.current.push(window.setTimeout(step, 0))
-        return
-      }
+      const frame = (branchRef.current ? MOCK_PATHS[branchRef.current] : MOCK_FRAMES)[i]
+      if (!frame) return
       push(i + 1)
       if (frame.awaits) {
         const deadline = window.setTimeout(() => {
@@ -82,18 +85,40 @@ function useMockDriver(active: boolean): Live {
       })
       timers.current = []
     }
-  }, [active, answer])
+  }, [active, answer, instant])
 
-  const played = MOCK_FRAMES.slice(0, index).filter((f) => !f.branch || f.branch === branch)
+  const played = instant
+    ? MOCK_FINAL_FRAMES
+    : (branch ? MOCK_PATHS[branch] : MOCK_FRAMES).slice(0, index)
   const last = played.at(-1)
 
+  const review = useCallback(
+    async (_id: string, body: { decision: ReviewDecision; by: string }) => {
+      setReviewed(body.decision)
+      return { child_id: body.decision === "further" ? MOCK_ID : null }
+    },
+    [],
+  )
+
+  const base = last?.investigation ?? null
+  const { investigation, events } = useMemo(() => {
+    const plain = played.map((f) => f.event)
+    if (!base || !reviewed || reviewed === "further") {
+      return { investigation: base, events: plain }
+    }
+    const after = mockReviewed(base, reviewed, "reviewer.raj")
+    return { investigation: after.investigation, events: [...plain, ...after.events] }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [base, reviewed, played.length])
+
   return {
-    investigation: last?.investigation ?? null,
+    investigation,
     agents: last?.agents ?? MOCK_AGENTS,
-    events: played.map((f) => f.event),
-    streaming: active && !done,
+    events,
+    streaming: active && !instant && !done,
     isMock: true,
     answer,
+    review,
   }
 }
 
@@ -180,12 +205,33 @@ function useLive(id: string | undefined, reviewer: string): Live {
     [refetch, reviewer],
   )
 
-  return { investigation, agents, events, streaming, isMock: false, answer }
+  const review = useCallback(
+    async (
+      target: string,
+      body: { decision: ReviewDecision; by: string; note?: string; insight_hash?: string | null },
+    ) => {
+      try {
+        const res = await api.review(target, body)
+        await refetch()
+        return { child_id: res.child_id ?? null }
+      } catch (e) {
+        await refetch()
+        throw e
+      }
+    },
+    [refetch],
+  )
+
+  return { investigation, agents, events, streaming, isMock: false, answer, review }
 }
 
-export function useInvestigation(id: string | undefined, reviewer: string): Live {
+export function useInvestigation(
+  id: string | undefined,
+  reviewer: string,
+  opts: { instant?: boolean } = {},
+): Live {
   const isMock = id === MOCK_ID
-  const mock = useMockDriver(isMock)
+  const mock = useMockDriver(isMock, Boolean(opts.instant))
   const live = useLive(isMock ? undefined : id, reviewer)
   return isMock ? mock : live
 }

@@ -1,6 +1,7 @@
 import type {
   AgentRow, EventType, HumanRequest, Investigation, InvestigationNode, Listing, SwarmEvent, SwarmState,
 } from "@/lib/api"
+import { capabilityIO } from "@/lib/catalog"
 
 export const MOCK_ID = "mock"
 
@@ -76,8 +77,6 @@ export interface MockFrame {
   agents: AgentRow[]
   /** ms to hold before the next frame is published. */
   hold: number
-  /** Only played when the human answered this way; undefined plays always. */
-  branch?: "approve" | "deny"
   /** The script pauses here until the human answers (or the timeout denies). */
   awaits?: string
 }
@@ -91,7 +90,22 @@ class Script {
   private trust: Record<string, number> = {}
   private competence: Record<string, number> = {}
   private insightHash: string | null = null
+  private insight: Record<string, unknown> | null = null
+  private verdict: string | null = null
+  private sealed = false
   frames: MockFrame[] = []
+
+  assemble(insight: Record<string, unknown>, hash: string) {
+    this.insight = insight
+    this.insightHash = hash
+    return this
+  }
+
+  close(verdict: string) {
+    this.verdict = verdict
+    this.sealed = true
+    return this
+  }
 
   private hash(seq: number) {
     return `${(0x9e3779b9 * (seq + 7)).toString(16).padStart(8, "0")}${"c4f1a8d3e05b7629".repeat(3)}`.slice(0, 64)
@@ -139,7 +153,7 @@ class Script {
   emit(
     type: EventType,
     payload: Record<string, unknown>,
-    opts: { hold?: number; actor?: string; branch?: MockFrame["branch"]; awaits?: string } = {},
+    opts: { hold?: number; actor?: string; awaits?: string } = {},
   ) {
     const seq = this.seq++
     const hash = this.hash(seq)
@@ -153,13 +167,11 @@ class Script {
       hash,
     }
     this.prev = hash
-    if (type === "insight_assembled") this.insightHash = hash
     this.frames.push({
       event,
       investigation: this.snapshot(),
       agents: scoreboard(this.trust, this.competence),
       hold: opts.hold ?? 420,
-      branch: opts.branch,
       awaits: opts.awaits,
     })
     return this
@@ -176,7 +188,14 @@ class Script {
       spec: null,
       plan: {
         source: "llm",
-        capabilities: [...this.nodes.keys()],
+        capabilities: [...this.nodes.keys()].filter((c) => c !== "evidence.challenge"),
+        nodes: [...this.nodes.values()].map((n) => ({
+          capability: n.capability,
+          origin: n.origin,
+          ...capabilityIO(n.capability),
+        })),
+        required_types: ["taxonomy_class", "dependency_graph", "contract_findings",
+                         "assessment_findings", "exposure_count"],
         rationale:
           "The objective asks three things at once: how much customer data Cobalt holds, whether Cobalt " +
           "met its contractual notice obligations, and whether our own controls held. I classify the " +
@@ -187,23 +206,161 @@ class Script {
       },
       nodes: [...this.nodes.values()].map((n) => ({ ...n, chain: n.chain.map((c) => [...c] as Listing) })),
       open_requests: [...this.requests.values()],
-      insight: null,
+      insight: this.insight,
       insight_markdown: null,
       insight_hash: this.insightHash,
       decision_hash: "96fe6391b0c7a42d5e18",
-      verdict: null,
+      verdict: this.verdict,
       error: null,
       scope_entities: ["V-07"],
       audit_verified: true,
-      sealed: this.state === "DISSOLVED",
+      sealed: this.sealed,
       consistency_check: false,
     }
   }
 }
 
+
+const INSIGHT_HASH = "59ae961b74c2d80f3a1e5b9c6d4480aa12fe37c5b8e09d1a6f2c73b45d8e0917"
+
+const MOCK_INSIGHT = {
+  investigation_id: MOCK_ID,
+  objective: OBJECTIVE,
+  swarm: [
+    { capability: "risk.taxonomy.classify", agent_id: "taxonomy", level: "L1", origin: "required" },
+    { capability: "kg.dependencies", agent_id: "kg", level: "L1", origin: "required" },
+    { capability: "evidence.contract.review", agent_id: "contract-reader", level: "L2", origin: "required" },
+    { capability: "evidence.assessment.read", agent_id: "assessment-reader", level: "L1", origin: "required" },
+    { capability: "exposure.count", agent_id: "exposure-calc", level: "L1", origin: "required" },
+    {
+      capability: "third_party.fourth_party.assess", agent_id: "fourth-party", level: "L1",
+      origin: "runtime", delegated_by: "contract-reader",
+    },
+  ],
+  findings: [
+    {
+      claim_id: "taxonomy:1a0b9c", agent_id: "taxonomy", capability: "risk.taxonomy.classify",
+      subject: "INC-2026-02-03", predicate: "risk_class", polarity: "supports",
+      value: "TPR.DataBreach.Processor", verdict: "unchallenged",
+      statement: "The Cobalt incident classifies as Third-party risk / Data breach / Processor.",
+      citations: [{
+        evidence_id: "TAX-TPR-002",
+        quote: "TPR.DataBreach.Processor covers loss of customer data held by a contracted processor.",
+      }],
+    },
+    {
+      claim_id: "kg:7d21fe", agent_id: "kg", capability: "kg.dependencies",
+      subject: "V-07", predicate: "feeds", polarity: "supports", value: "FD-3",
+      verdict: "unchallenged",
+      statement: "Cobalt (V-07) receives customer records through feed FD-3, which serves two processes.",
+      citations: [{
+        evidence_id: "KG-V-07-FD-3",
+        quote: "FD-3 delivers customer master records to V-07 nightly; consumers: PR-11, PR-19.",
+      }],
+    },
+    {
+      claim_id: "exposure-calc:2f006a", agent_id: "exposure-calc", capability: "exposure.count",
+      subject: "V-07", predicate: "customers_exposed", polarity: "supports", value: "48210",
+      verdict: "validated",
+      statement: "V-07 holds name for 48,210 customers via FD-3.",
+      citations: [{
+        evidence_id: "DS-V-07-name",
+        quote: "V-07 (Cobalt Data Services) holds name for 48,210 customers, via FD-3.",
+      }],
+    },
+    {
+      claim_id: "contract-reader:9c3ab1", agent_id: "contract-reader",
+      capability: "evidence.contract.review",
+      subject: "C-V-07", predicate: "incident_notification", polarity: "supports", value: "24h",
+      verdict: "unchallenged",
+      statement: "The Cobalt contract requires breach notification within 24 hours of discovery.",
+      citations: [{
+        evidence_id: "C-V-07-cl12",
+        quote: "Supplier shall notify the Bank within twenty-four (24) hours of becoming aware of a Security Incident.",
+      }],
+    },
+    {
+      claim_id: "contract-reader:4e82dd", agent_id: "contract-reader",
+      capability: "evidence.contract.review",
+      subject: "C-V-07", predicate: "subcontracting", polarity: "supports", value: "Northwind Archive",
+      verdict: "unchallenged",
+      statement: "The contract names Northwind Archive as an approved subprocessor for archival storage.",
+      citations: [{
+        evidence_id: "C-V-07-cl19",
+        quote: "Approved Subprocessors: Northwind Archive Ltd (cold storage, EU region).",
+      }],
+    },
+    {
+      claim_id: "assessment-reader:b7714c", agent_id: "assessment-reader",
+      capability: "evidence.assessment.read",
+      subject: "V-07", predicate: "encryption_at_rest", polarity: "supports", value: "true",
+      verdict: "refuted",
+      statement: "Cobalt attests that all customer data is encrypted at rest and in transit.",
+      citations: [{
+        evidence_id: "AS-V-07-q14",
+        quote: "Q14 Encryption: All customer data is encrypted at rest (AES-256) and in transit (TLS 1.3).",
+      }],
+    },
+    {
+      claim_id: "fourth-party:5aa902", agent_id: "fourth-party",
+      capability: "third_party.fourth_party.assess",
+      subject: "V-31", predicate: "assurance", polarity: "refutes", value: "none",
+      verdict: "unchallenged",
+      statement: "Northwind Archive has supplied no assurance material and holds no current SOC 2 report.",
+      citations: [{
+        evidence_id: "NT-V-31-2025",
+        quote: "No assessment on file for Northwind Archive Ltd as of 2026-02-12.",
+      }],
+    },
+  ],
+  hypotheses: [
+    {
+      id: "H1", statement: "Customer names reached Cobalt through FD-3 and were exposed unencrypted in the incident window.",
+      rank: 1, severity: "high", backed_by: ["exposure-calc:2f006a", "kg:7d21fe"],
+    },
+    {
+      id: "H2", statement: "The same records may sit with Northwind Archive, extending exposure to a fourth party.",
+      rank: 2, severity: "medium", backed_by: ["contract-reader:4e82dd", "fourth-party:5aa902"],
+    },
+  ],
+  contradictions: [
+    {
+      subject: "V-07", predicate: "encryption_at_rest",
+      sides: [
+        { agent_id: "assessment-reader", polarity: "supports", value: "true" },
+        { agent_id: "transferlog-k", polarity: "refutes", value: "false" },
+      ],
+    },
+  ],
+  unsupported: [],
+  gaps: [
+    {
+      kind: "capability", capability: "regulatory.notification.assess",
+      reason: "no eligible agent: LegalCounsel needs privileged legal material",
+    },
+  ],
+  open_questions: [
+    "Gap (capability): regulatory.notification.assess: no eligible agent: LegalCounsel needs privileged legal material. Needs a human or a new agent.",
+    "Resolve conflict on V-07 / encryption_at_rest: assessment-reader (supports true) vs transferlog-k (refutes false).",
+    "Confirm whether Northwind Archive received the 48,210 exposed records.",
+  ],
+  confidence: 0.78,
+  confidence_formula: "mean(r of accepted results) × 0.9^gaps × 0.95^contradictions",
+  decision_hash: "96fe6391b0c7a42d5e18",
+  narrative:
+    "Cobalt Data Services holds name records for 48,210 of our customers, all delivered through feed " +
+    "FD-3. The contract gave Cobalt 24 hours to report a breach, and the incident was classified as a " +
+    "processor data breach. Cobalt attests that customer data is encrypted at rest, but the transfer " +
+    "log for the affected window shows otherwise, so that claim is refuted and needs resolving. The " +
+    "contract also names Northwind Archive as an approved subprocessor, and that fourth party has no " +
+    "assurance material on file. Whether this must be notified to the regulator could not be assessed: " +
+    "no eligible agent was available.",
+  narrative_label: "unvalidated",
+}
+
 const RULE = "round(100 × trust × competence), then lower level cost, then agent_id"
 
-function build(): MockFrame[] {
+function build(path: "approve" | "deny"): MockFrame[] {
   const s = new Script()
 
   s.emit("investigation_created", { objective: OBJECTIVE, requester: "analyst.ana" }, { hold: 500 })
@@ -447,43 +604,46 @@ function build(): MockFrame[] {
   )
 
   s.closeRequest(HR1).setState("ACTIVE")
-  s.emit("human_request_answered", {
-    request_id: HR1, decision: "approve", by: "reviewer.raj",
-  }, { hold: 420, branch: "approve" })
-  s.chain("evidence.contract.review", ["contract-reader", "L2"])
-  s.node("evidence.contract.review", { state: "PENDING" })
-  s.emit("agent_selected", {
-    capability: "evidence.contract.review", agent_id: "contract-reader", level: "L2", score: 80,
-    competence_label: "qualification seed", rule: RULE, decision_hash: "96fe6391b0c7a42d5e18",
-  }, { actor: "marketplace", hold: 620, branch: "approve" })
-  s.node("evidence.contract.review", { state: "RUNNING" })
-  s.emit("task_delegated", {
-    capability: "evidence.contract.review", agent_id: "contract-reader", level: "L2",
-  }, { hold: 700, branch: "approve" })
-  s.grade("contract-reader", "L2", 0.86)
-  s.node("evidence.contract.review", { state: "DONE", final: ["contract-reader", "L2"] })
-  s.emit("result_graded", {
-    capability: "evidence.contract.review", agent_id: "contract-reader", level: "L2",
-    grade: { S: 1, G: 1, C: 1, f: 1, q: 1, r: 1 },
-  }, { actor: "marketplace", hold: 400, branch: "approve" })
-  s.emit("score_changed", {
-    kind: "competence", agent_id: "contract-reader", level: "L2",
-    capability: "evidence.contract.review", score_before: 80, score_after: 86, r: 1,
-    reasons: ["L2 found all 4 required clauses"],
-  }, { actor: "marketplace", hold: 560, branch: "approve" })
 
-  s.emit("human_request_answered", {
-    request_id: HR1, decision: "deny", by: "reviewer.raj",
-  }, { hold: 420, branch: "deny" })
-  s.emit("recovery_decided", {
-    capability: "evidence.contract.review", listing: ["contract-reader", "L1"], trigger: "quality",
-    action: "accept_partial", target: null, needs_human: false, attempt: 2,
-    reason: "upgrade declined: keep the L1 result and mark the gaps",
-  }, { actor: "marketplace", hold: 420, branch: "deny" })
-  s.node("evidence.contract.review", { state: "DONE", final: ["contract-reader", "L1"] })
-  s.emit("result_received", {
-    capability: "evidence.contract.review", agent_id: "contract-reader", level: "L1", partial: true,
-  }, { hold: 560, branch: "deny" })
+  if (path === "approve") {
+    s.emit("human_request_answered", {
+      request_id: HR1, decision: "approve", by: "reviewer.raj",
+    }, { hold: 420 })
+    s.chain("evidence.contract.review", ["contract-reader", "L2"])
+    s.node("evidence.contract.review", { state: "PENDING" })
+    s.emit("agent_selected", {
+      capability: "evidence.contract.review", agent_id: "contract-reader", level: "L2", score: 80,
+      competence_label: "qualification seed", rule: RULE, decision_hash: "96fe6391b0c7a42d5e18",
+    }, { actor: "marketplace", hold: 620 })
+    s.node("evidence.contract.review", { state: "RUNNING" })
+    s.emit("task_delegated", {
+      capability: "evidence.contract.review", agent_id: "contract-reader", level: "L2",
+    }, { hold: 700 })
+    s.grade("contract-reader", "L2", 0.86)
+    s.node("evidence.contract.review", { state: "DONE", final: ["contract-reader", "L2"] })
+    s.emit("result_graded", {
+      capability: "evidence.contract.review", agent_id: "contract-reader", level: "L2",
+      grade: { S: 1, G: 1, C: 1, f: 1, q: 1, r: 1 },
+    }, { actor: "marketplace", hold: 400 })
+    s.emit("score_changed", {
+      kind: "competence", agent_id: "contract-reader", level: "L2",
+      capability: "evidence.contract.review", score_before: 80, score_after: 86, r: 1,
+      reasons: ["L2 found all 4 required clauses"],
+    }, { actor: "marketplace", hold: 560 })
+  } else {
+    s.emit("human_request_answered", {
+      request_id: HR1, decision: "deny", by: "reviewer.raj",
+    }, { hold: 420 })
+    s.emit("recovery_decided", {
+      capability: "evidence.contract.review", listing: ["contract-reader", "L1"], trigger: "quality",
+      action: "accept_partial", target: null, needs_human: false, attempt: 2,
+      reason: "upgrade declined: keep the L1 result and mark the gaps",
+    }, { actor: "marketplace", hold: 420 })
+    s.node("evidence.contract.review", { state: "DONE", final: ["contract-reader", "L1"] })
+    s.emit("result_received", {
+      capability: "evidence.contract.review", agent_id: "contract-reader", level: "L1", partial: true,
+    }, { hold: 560 })
+  }
 
   s.node("evidence.assessment.read", { state: "DONE", final: ["assessment-reader", "L1"] })
   s.emit("result_graded", {
@@ -504,22 +664,86 @@ function build(): MockFrame[] {
   }, { actor: "marketplace", hold: 640 })
 
   s.setState("CONSOLIDATING")
+  s.node("evidence.challenge", { state: "RUNNING", origin: "post_stage" })
+  s.chain("evidence.challenge", ["challenge", "L1"])
+  s.emit("agent_selected", {
+    capability: "evidence.challenge", agent_id: "challenge", level: "L1", score: 85,
+    competence_label: "qualification seed", rule: RULE, decision_hash: "96fe6391b0c7a42d5e18",
+  }, { actor: "marketplace", hold: 560 })
   s.emit("claim_challenged", {
-    claim_id: "exposure-calc:2f006a0180be", by: "challenge", verdict: "unchallenged",
-  }, { hold: 480 })
+    claim_id: "exposure-calc:2f006a", by: "challenge", verdict: "validated",
+  }, { hold: 420 })
+  s.emit("contradiction_found", {
+    subject: "V-07", predicate: "encryption_at_rest",
+    sides: ["assessment-reader", "transferlog-k"],
+  }, { hold: 460 })
+  s.node("evidence.challenge", { state: "DONE", final: ["challenge", "L1"] })
+  s.emit("result_graded", {
+    capability: "evidence.challenge", agent_id: "challenge", level: "L1",
+    grade: { S: 1, G: 1, C: 1, f: 1, q: 1, r: 1 },
+  }, { actor: "marketplace", hold: 520 })
+
   s.setState("IN_REVIEW")
+  s.assemble(MOCK_INSIGHT, INSIGHT_HASH)
+  s.request({
+    request_id: `${MOCK_ID}:HR2`,
+    kind: "final_review",
+    payload: { insight_hash: INSIGHT_HASH, decision_hash: "96fe6391b0c7a42d5e18" },
+    default: "deny",
+  })
   s.emit("insight_assembled", {
-    findings: 7, hypotheses: 2, contradictions: 0, gaps: 1, confidence: 0.82,
-  }, { hold: 900 })
-  s.emit("grants_revoked", { count: 6 }, { actor: "gateway", hold: 420 })
-  s.setState("DISSOLVED")
-  s.emit("swarm_dissolved", { reason: "review opened; all grants revoked" }, { hold: 420 })
-  s.emit("audit_checkpoint", { verified: true, events: 48 }, { actor: "marketplace", hold: 0 })
+    findings: MOCK_INSIGHT.findings.length, hypotheses: MOCK_INSIGHT.hypotheses.length,
+    contradictions: MOCK_INSIGHT.contradictions.length, gaps: MOCK_INSIGHT.gaps.length,
+    confidence: MOCK_INSIGHT.confidence, insight_hash: INSIGHT_HASH,
+  }, { hold: 700 })
+  s.emit("human_request_opened", {
+    kind: "final_review", request_id: `${MOCK_ID}:HR2`, timeout_s: 0,
+    payload: { insight_hash: INSIGHT_HASH, decision_hash: "96fe6391b0c7a42d5e18" },
+  }, { hold: 0 })
 
   return s.frames
 }
 
-export const MOCK_FRAMES = build()
+/** The replay stops at IN_REVIEW, like the real backend; a review decision appends these. */
+export function mockReviewed(
+  final: Investigation,
+  decision: "approve" | "reject" | "further",
+  by: string,
+): { investigation: Investigation; events: SwarmEvent[] } {
+  const base = final.nodes.length
+  const mk = (i: number, type: EventType, payload: Record<string, unknown>, actor = "orchestrator"): SwarmEvent => ({
+    seq: 900 + i,
+    investigation_id: MOCK_ID,
+    type,
+    actor,
+    payload,
+    prev_hash: INSIGHT_HASH,
+    hash: `${INSIGHT_HASH.slice(0, 56)}${(base + i).toString(16).padStart(8, "0")}`,
+  })
+  const events = [
+    mk(0, "review_decision", { decision, by, insight_hash: INSIGHT_HASH }),
+    mk(1, "grants_revoked", { count: 6 }, "gateway"),
+    mk(2, "swarm_dissolved", { reason: `review: ${decision}` }),
+    mk(3, "audit_checkpoint", { verified: true, events: 52 }, "marketplace"),
+  ]
+  return {
+    investigation: {
+      ...final,
+      state: "DISSOLVED",
+      verdict: decision,
+      sealed: true,
+      audit_verified: true,
+      open_requests: [],
+    },
+    events,
+  }
+}
+
+/** Two complete scripts; they share a prefix up to the upgrade question, then diverge. */
+export const MOCK_PATHS = { approve: build("approve"), deny: build("deny") }
+export const MOCK_FRAMES = MOCK_PATHS.approve
+/** The report opens on the finished run. */
+export const MOCK_FINAL_FRAMES = MOCK_PATHS.approve
 export const MOCK_AGENTS = scoreboard({}, {})
 
 export const MOCK_INFO = {
