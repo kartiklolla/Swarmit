@@ -65,3 +65,17 @@ def test_junk_llm_output_falls_back_to_rules():
 def test_no_llm_falls_back_to_default_output():
     r = parse_objective("Tell me about Cobalt", ENTITY_INDEX, llm=NoLLM())
     assert (r.outputs_source, r.spec.requested_outputs) == ("default", ["exposure"])
+
+
+@pytest.mark.parametrize("text,days", [("in the last five years", 1825), ("past ten days", 10),
+                                       ("past few months", 90), ("over the last several weeks", 90),
+                                       ("last 0 days", 90), ("past year", 365)])
+def test_number_words_and_nonsense_counts(text, days):
+    w = parse_window(text, asof="2026-02-12")
+    assert w["days"] == days and w["start"] <= w["end"]
+
+
+def test_aliases_with_punctuation_match_and_keep_span_priority():
+    index = {"acme inc.": "V-1", "customer onboarding (kyc)": "PR-ONB", "onboarding": "PR-X"}
+    assert extract_entities("What did Acme Inc. do?", index) == ["V-1"]
+    assert extract_entities("Check customer onboarding (KYC) controls", index) == ["PR-ONB"]

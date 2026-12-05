@@ -3,8 +3,8 @@
 Order matters: entities are extracted from the raw text first, *then* the text is tokenized (v1 D4), so PII
 never reaches the planner prompt but entity lookup still works.
 
-Deterministic rules first. The LLM is asked only when the rules cannot name a single requested output, and even
-then it can only pick from the closed list.
+Requested outputs = keyword rules ∪ the LLM's picks (closed list only, when an LLM is configured), so a partial
+rule match can't silently drop something the user asked for. Entities and the time window are deterministic.
 """
 from __future__ import annotations
 
@@ -17,8 +17,9 @@ from swarm.contracts import LLM
 from swarm.orchestrator import vocab
 from swarm.orchestrator.models import ObjectiveSpec
 
-_NUM = {"one": 1, "two": 2, "three": 3, "four": 4, "six": 6, "nine": 9, "twelve": 12, "eighteen": 18,
-        "a": 1, "an": 1}
+_NUM = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7,
+        "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "fifteen": 15, "eighteen": 18,
+        "twenty": 20, "thirty": 30, "sixty": 60, "ninety": 90}
 # month = year/12 so "12 months" and "a year" give the same window (and the same spec)
 _UNIT_DAYS = {"day": 1, "week": 7, "month": 365 / 12, "quarter": 365 / 4, "year": 365}
 _WINDOW_RE = re.compile(r"\b(?:last|past|previous|prior)\s+(?:(\d+|[a-z]+)\s+)?(day|week|month|quarter|year)s?\b",
@@ -37,7 +38,8 @@ def extract_entities(text: str, entity_index: dict[str, str]) -> list[str]:
     taken: list[tuple[int, int]] = []
     found: set[str] = set()
     for alias in sorted(entity_index, key=lambda a: (-len(a), a)):
-        for m in re.finditer(rf"\b{re.escape(alias)}\b", text, re.I):
+        # lookarounds, not \b: \b next to punctuation ("acme inc.", "(kyc)") would never match
+        for m in re.finditer(rf"(?<!\w){re.escape(alias)}(?!\w)", text, re.I):
             if any(m.start() < e and s < m.end() for s, e in taken):
                 continue
             taken.append((m.start(), m.end()))
@@ -50,8 +52,9 @@ def parse_window(text: str, asof: str = vocab.DEFAULT_ASOF) -> dict:
     m = _WINDOW_RE.search(text)
     if m:
         n_raw, unit = (m.group(1) or "1").lower(), m.group(2).lower()
-        n = int(n_raw) if n_raw.isdigit() else _NUM.get(n_raw, 1)
-        days = round(n * _UNIT_DAYS[unit])
+        n = int(n_raw) if n_raw.isdigit() else _NUM.get(n_raw)
+        if n is not None and n >= 1:          # "few"/"several"/"0": keep the default instead of guessing
+            days = round(n * _UNIT_DAYS[unit])
     # P4's convention (data/check.py, eval S4): the last N days *before* as_of, i.e. [as_of - N, as_of - 1]
     today = date.fromisoformat(asof)
     return {"start": (today - timedelta(days=days)).isoformat(), "end": (today - timedelta(days=1)).isoformat(),
