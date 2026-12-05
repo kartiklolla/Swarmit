@@ -51,7 +51,7 @@ class RiskAnalysisAgent(BaseAgent):
         integrations = [e for e in edges if e.fields.get("relation") == "integrates_with"]
 
         ids = sorted(set(feeds) | {e.fields["src"] for es in senders.values() for e in es})
-        changes = self.records("changes.search", entity_ids=ids, window=self.window()) if ids else []
+        changes = self.records("changes.search", entity_ids=ids) if ids else []  # change history has no window
         complaints = []
         if self.k["complaints"]:
             complaints = [r for r in self.records("incidents.search", entity_ids=vendors, window=self.window())
@@ -69,19 +69,21 @@ class RiskAnalysisAgent(BaseAgent):
             app_ids = {e.fields["src"] for e in apps}
             legacy = [e for e in integrations if e.fields["src"] in app_ids]
             decom = edge.fields.get("status") == "decommissioned"
-            if fields and not decom:
+            if fields:
+                # Data moved in the window. A feed recorded as decommissioned that still sends is worse, not better.
                 status = "supported"
                 why = [r for r in chg if re.search(r"encrypt|added", r.text, re.I)]
                 hurt = [r for r in complaints if any(re.search(DATA_WORDS[d], r.text, re.I) for d in fields
                                                     if d in DATA_WORDS)]
                 evidence = [edge, *why, *hurt[:1]]
-                sev = "high" if (set(fields) & SENSITIVE or plain) else "medium"
-                text = (f"H-{feed} SUPPORTED: {feed} to {vendor} is active and sent {', '.join(fields)} in the window"
+                sev = "high" if (set(fields) & SENSITIVE or plain or decom) else "medium"
+                state = "is recorded as DECOMMISSIONED but still" if decom else "is active and"
+                text = (f"H-{feed} SUPPORTED: {feed} to {vendor} {state} sent {', '.join(fields)} in the window"
                         + (f"; unencrypted: {', '.join(plain)}" if plain else "")
                         + (f"; {why[0].id} explains it" if why else "")
                         + (f"; customer complaint {hurt[0].id} matches the data" if hurt else "") + ".")
                 polarity = "supports"
-            elif decom and not fields:
+            elif decom:
                 status, sev = "refuted", "none"
                 gone = [r for r in chg if re.search(r"decommission|delet", r.text, re.I)]
                 evidence = [edge, *gone]
@@ -117,9 +119,12 @@ class RiskAnalysisAgent(BaseAgent):
         rank = {"high": 3, "medium": 2, "low": 1, "none": 0}
         live = [h for h in hyps if h["status"] in ("supported", "partial")]
         overall = max((h["severity"] for h in live), key=rank.get, default="low")
+        # strongest supported path: most severe, then most unencrypted fields, then most data types, then id
+        supported = sorted((h for h in hyps if h["status"] == "supported"),
+                           key=lambda h: (-rank[h["severity"]], -len(h["unencrypted"]), -len(h["data_types"]),
+                                          h["path"]))
         self.artifacts["hypotheses"] = hyps + [{"hypothesis_id": "overall", "severity": overall,
-                                                "most_likely": next((h["path"] for h in hyps
-                                                                     if h["status"] == "supported"), None)}]
+                                                "most_likely": supported[0]["path"] if supported else None}]
         self.coverage = {"accounted": len(hyps), "in_scope": len(hyps)}
         if self.level == "L3":
             self.llm_claims(changes + complaints, "Identify any further exposure paths.", ["exposure_path"],

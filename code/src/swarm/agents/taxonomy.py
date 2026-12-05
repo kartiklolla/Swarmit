@@ -5,7 +5,7 @@ Scoring is word overlap between the node's text and what we know about the event
 risk lexicon (e.g. "security incident" -> breach, unauthorised access). Leaf nodes win ties; then node id.
 
 L1: the objective only.
-L2: also the vendor's own public statement (notices.search by vendor name), and the class must be supported
+L2: also the vendor's own public statement (notices tagged with its ID), and the class must be supported
     by that statement (self-check); cites both.
 L3: L2, plus the LLM may add a classification grounded in the notice.
 """
@@ -56,12 +56,9 @@ class TaxonomyAgent(BaseAgent):
         nodes = {r.id: r for r in self.records("taxonomy.get")}
         parents = {r.fields.get("parent") for r in nodes.values()}
         notices = []
-        if self.k.get("use_notices"):
-            for v in self.vendor_ids():
-                name = self.vendor_name(v)
-                if name:
-                    notices += [n for n in self.records("notices.search", query=name, window=self.window())
-                                if v in n.entity_ids]
+        if self.k.get("use_notices") and self.vendor_ids():
+            notices = [n for n in self.records("notices.search", window=self.window())
+                       if set(self.vendor_ids()) & set(n.entity_ids)]  # by ID: no name needed, no same-name mix-up
         event = expand(self.env.objective)
         corroboration = set().union(*(expand(n.text) for n in notices)) if notices else set()
 

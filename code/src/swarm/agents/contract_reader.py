@@ -51,7 +51,7 @@ def notice_hours(text: str, level: str) -> str | None:
     m = re.search(r"(\d+)\)?\s*(business\s+|calendar\s+)?days", text, re.I)
     if m:
         return str(int(m.group(1)) * 24)
-    m = re.search(r"\b(" + "|".join(NUMBER_WORDS) + r")\b\s*(hours|days)", text, re.I)
+    m = re.search(r"\b(" + "|".join(NUMBER_WORDS) + r")\b\)?\s*(?:business\s+|calendar\s+)?(hours|days)", text, re.I)
     if m:
         n = NUMBER_WORDS[m.group(1).lower()]
         return str(n * 24 if m.group(2).lower() == "days" else n)
@@ -85,6 +85,7 @@ class ContractReaderAgent(BaseAgent):
                 hits = [c for c in clauses if any(re.search(p, c.text, re.I) for p in pats[topic])]
                 if topic == "incident_notification":
                     hits = [c for c in hits if self.level != "L1" or notice_hours(c.text, "L1")]
+                    hits.sort(key=lambda c: notice_hours(c.text, self.level) is None)  # one that states a limit first
                 if topic != "subcontracting":
                     hits = hits[:1]  # one clause per topic; every subcontracting clause, to find all named parties
                 for clause in hits:
@@ -93,8 +94,8 @@ class ContractReaderAgent(BaseAgent):
                                f"({clause.id}): {topic.replace('_', ' ')} = {value}.", [clause], value=value,
                                patterns=pats[topic], event_time=clause.ts)
                     found.add(topic)
-                    if topic == "subcontracting":
-                        self._add_refs(refs, vendor, clause)
+                    if topic == "subcontracting" and value != "prohibited":  # a banned party is no subcontractor
+                        self._add_refs(refs, vendor, clause, self.vendor_name(vendor))
             for clause in clauses:
                 m = NOTICE_ADDRESS.search(clause.text)
                 if m:
@@ -109,7 +110,7 @@ class ContractReaderAgent(BaseAgent):
                         "summary for encryption and audit_rights.", missing, vendor):
                     found.add(c.predicate)
                     if c.predicate == "subcontracting" and c.value != "prohibited":
-                        self._add_refs(refs, vendor, self.served[c.citations[0].evidence_id])
+                        self._add_refs(refs, vendor, self.served[c.citations[0].evidence_id], self.vendor_name(vendor))
             found_total += len(found)
 
         self.coverage = {"accounted": found_total, "in_scope": len(TOPICS) * len(vendors)}
@@ -125,8 +126,16 @@ class ContractReaderAgent(BaseAgent):
         return {"encryption": "required", "audit_rights": "granted"}[topic]
 
     @staticmethod
-    def _add_refs(refs: dict, vendor: str, clause) -> None:
-        name = re.search(r"\b([A-Z][\w&]*(?:\s+[A-Z][\w&]*)*\s+(?:Ltd|Limited|Inc|LLC|GmbH|plc|BV|SA))\b", clause.text)
-        for eid in sorted(set(clause.entity_ids) - {vendor}):
+    def _add_refs(refs: dict, vendor: str, clause, vendor_name: str | None) -> None:
+        """Every other party tagged on the clause is a subcontractor. Its name is a company name in the text that
+        is not the vendor's own; the subcontractor is named last ("... may subcontract to PrintNest Ltd").
+        With several subcontractors on one clause, names cannot be paired to IDs, so none is given."""
+        names = re.findall(r"\b([A-Z][\w&]*(?:\s+[A-Z][\w&]*)*\s+(?:Ltd|Limited|Inc|LLC|GmbH|plc|BV|SA))\b",
+                           clause.text)
+        own = (vendor_name or "").split()[:1]
+        names = [n for n in dict.fromkeys(names) if not (own and n.split()[0] == own[0])]
+        others = sorted(set(clause.entity_ids) - {vendor})
+        for eid in others:
             refs.setdefault(eid, {"entity_id": eid, "type": "fourth_party", "via": vendor,
-                                  "name": name.group(1) if name else None, "evidence_id": clause.id})
+                                  "name": names[-1] if len(others) == 1 and names else None,
+                                  "evidence_id": clause.id})

@@ -32,11 +32,13 @@ class KGAgent(BaseAgent):
     def work(self) -> None:
         roots = self.vendor_ids()
         res = self.call("graph.neighbors", entity_ids=roots, hops=int(self.k.get("hops", 1)))
-        edges = sorted(res.records, key=lambda r: r.id)
-        if self.k.get("lookup_nodes"):  # self-check: an edge to some other vendor is not this vendor's dependency
+        examined = sorted(res.records, key=lambda r: r.id)
+        edges = [e for e in examined if e.fields.get("src") and e.fields.get("dst")]
+        if self.k.get("lookup_nodes"):
+            # self-check: an edge out to some OTHER vendor (e.g. a control that also covers V-05) is not this
+            # vendor's dependency. Fourth parties stay: a vendor's own subcontractors are part of its graph.
             edges = [e for e in edges if not any(
-                guess_type(n) in ("vendor", "fourth_party") and n not in roots
-                for n in (e.fields.get("src"), e.fields.get("dst")))]
+                guess_type(n) == "vendor" and n not in roots for n in (e.fields["src"], e.fields["dst"]))]
 
         nodes: dict[str, dict] = {}
         for nid in roots + [n for e in edges for n in (e.fields.get("src"), e.fields.get("dst"))]:
@@ -68,7 +70,8 @@ class KGAgent(BaseAgent):
 
         self.artifacts["dependency_graph"] = [{
             "roots": roots, "nodes": sorted(nodes.values(), key=lambda n: n["id"]), "edges": out_edges}]
-        self.coverage = {"accounted": len(edges), "in_scope": max(res.total_in_scope, len(edges))}
+        # every edge served was looked at: kept, or ruled out by the self-check
+        self.coverage = {"accounted": len(examined), "in_scope": max(res.total_in_scope, len(examined))}
         if self.level == "L3":
             self.llm_claims([self.served[n] for n in sorted(nodes) if n in self.served] or edges,
                             "Name the customer data types each vendor can reach.", ["can_access_data_type"],

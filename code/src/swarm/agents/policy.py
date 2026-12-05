@@ -31,7 +31,7 @@ RULES = {
 class PolicyAgent(BaseAgent):
     agent_id = "policy"
     capability = "policy.check"
-    consumes = ["contract_findings", "assessment_findings", "taxonomy_class"]
+    consumes = ["contract_findings", "assessment_findings", "transfer_findings", "taxonomy_class"]
     produces = ["policy_findings"]
     tools = ["policies.get", "incidents.search"]
     levels = {"L1": {"rules": ["notice", "assurance"]},
@@ -53,19 +53,22 @@ class PolicyAgent(BaseAgent):
         oq = [x for x in self.inputs("assessment_findings") if "open_question" in x]
         vendors = sorted({v for v in self.vendor_ids() if not v.startswith("FP-")}
                          or {c["subject"] for c in up if c["subject"].startswith("V-")})
-        evaluated = 0
+        logs_checked = bool(self.inputs("transfer_findings"))
+        in_scope: set[tuple[str, str]] = set()   # (vendor, rule) pairs that apply
+        evaluated: set[tuple[str, str]] = set()  # ... and those actually reached a status
         for vendor in vendors:
             mine = lambda pred: [c for c in up if c["subject"] == vendor and c["predicate"] == pred]  # noqa: E731
 
             pol = rules.get("notice")
             if pol is not None:
+                in_scope.add((vendor, "notice"))
                 max_h = int(re.search(RULES["notice"], pol.text, re.I).group(1))
                 discovered = sorted(parse_date(c.get("value")) for c in mine("incident_discovered")
                                     if parse_date(c.get("value")))
-                if not discovered and self.spec().get("event_date"):
+                if not discovered and parse_date(self.spec().get("event_date")):
                     discovered = [parse_date(self.spec()["event_date"])]
                 if not discovered:  # "... reported a security incident on 3 Feb"
-                    discovered = find_dates(self.env.objective, self.as_of().year if self.as_of() else None)[:1]
+                    discovered = find_dates(self.env.objective, not_after=self.as_of())[:1]
                 for inc in sorted(self.records("incidents.search", entity_ids=[vendor], window=self.window()),
                                   key=lambda r: r.id):
                     m = re.search(r"notice received[^.]*?(\d{4}-\d{2}-\d{2})", inc.text, re.I)
@@ -87,36 +90,44 @@ class PolicyAgent(BaseAgent):
                                derived_from=derived)
                     self.finding(vendor, pol, "met" if ok else "breached", why, [inc], derived,
                                  [r"within \d+ hours", r"notice received"])
-                    evaluated += 1
+                    evaluated.add((vendor, "notice"))
                     break
 
             pol = rules.get("assurance")
             if pol is not None:
+                in_scope.add((vendor, "assurance"))
                 for c in mine("assurance_current"):
                     ok = c.get("value") == "true"
                     self.finding(vendor, pol, "met" if ok else "breached",
                                  f"independent assurance is {'current' if ok else 'lapsed'} ({c['statement']})",
                                  derived=[c["claim_id"]], patterns=[r"assurance"])
-                    evaluated += 1
+                    evaluated.add((vendor, "assurance"))
 
             pol = rules.get("encryption")
             if pol is not None:
+                in_scope.add((vendor, "encryption"))
                 plain = mine("unencrypted_transfer")
                 att = mine("attests_encryption_in_transit")
                 if plain:
                     fields = sorted({c["value"] for c in plain})
                     self.finding(vendor, pol, "breached", f"transfer logs show {', '.join(fields)} sent unencrypted.",
                                  derived=[c["claim_id"] for c in plain + att], patterns=[r"encrypt"])
-                    evaluated += 1
+                    evaluated.add((vendor, "encryption"))
                 elif att or mine("encryption"):
-                    self.finding(vendor, pol, "met", "contract requires encryption and the vendor attests to it "
-                                 "(not yet checked against logs).",
+                    # Only the transfer logs can show it is met; the vendor's own word leaves it open.
+                    status, why = (("met", "transfer logs show no unencrypted fields, as the contract requires.")
+                                   if logs_checked else
+                                   ("open_question", "the contract requires encryption and the vendor attests to "
+                                    "it, but no transfer logs were checked."))
+                    self.finding(vendor, pol, status, why,
                                  derived=[c["claim_id"] for c in att + mine("encryption")], patterns=[r"encrypt"])
-                    evaluated += 1
+                    evaluated.add((vendor, "encryption"))
 
             pol = rules.get("fourth")
             if pol is not None:
                 fps = [c for c in up if c["predicate"] == "fourth_party_of" and c.get("value") == vendor]
+                if fps:
+                    in_scope.add((vendor, "fourth"))
                 for fp in sorted({c["subject"] for c in fps}):
                     assessed = [c for c in up if c["subject"] == fp and c["predicate"] == "assurance_current"]
                     missing = [q for q in oq if q.get("subject") == fp]
@@ -124,9 +135,10 @@ class PolicyAgent(BaseAgent):
                     self.finding(vendor, pol, status, f"fourth party {fp} " + (
                         "has a supplied assessment." if status == "met" else "has no supplied assessment."),
                         derived=[c["claim_id"] for c in fps if c["subject"] == fp], patterns=[r"[Ff]ourth parties"])
-                    evaluated += 1
+                    evaluated.add((vendor, "fourth"))
 
-        self.coverage = {"accounted": evaluated, "in_scope": max(evaluated, sum(p is not None for p in rules.values()))}
+        # one item per (vendor, rule) that applies; a rule with no evidence for a vendor stays an open gap
+        self.coverage = {"accounted": len(evaluated & in_scope), "in_scope": len(in_scope)}
         if self.level == "L3":
             self.llm_claims([p for p in rules.values() if p is not None],
                             "List obligations in these policies that apply to a vendor data breach.",

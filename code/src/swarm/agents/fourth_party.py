@@ -2,7 +2,7 @@
 it is recruited mid-run when ContractReader emits a `vendor_ref`.
 
 L1: its own contract with the vendor (what it does with bank files) and whether any assurance was supplied.
-L2: also its public statements about the incident (notices.search by name).
+L2: also its public statements about the incident (notices tagged with its ID).
 L3: L2, plus LLM extraction over its contract.
 
 When no assessment of the fourth party exists, that is reported as an open question (TPRM-05) in the
@@ -12,8 +12,8 @@ from __future__ import annotations
 
 import re
 
-from swarm.agents.assessment_reader import DATA_WORDS, read_assessments
-from swarm.agents.base import BaseAgent
+from swarm.agents.assessment_reader import DATA_WORDS, INCIDENT_WORDS, read_assessments
+from swarm.agents.base import BaseAgent, pick_quote
 
 MAILING = re.compile(r"\b(print\w*|mail\w*|enclos\w*|statement\w*)\b", re.I)
 
@@ -50,13 +50,13 @@ class FourthPartyAgent(BaseAgent):
             if not assessed:
                 open_questions.append({"subject": fp, "open_question": f"No assessment of fourth party {name} ({fp}) "
                                        f"has been supplied by {via}.", "policy_hint": "fourth-party assessment"})
-            if self.k.get("read_notices") and ref.get("name"):
-                for n in self.records("notices.search", query=ref["name"].split()[0], window=self.window()):
-                    if fp in n.entity_ids:
+            if self.k.get("read_notices"):
+                for n in self.records("notices.search", window=self.window()):
+                    if fp in n.entity_ids:  # matched by ID, so no name is needed and no same-name mix-up
                         types = sorted(k for k, p in DATA_WORDS.items() if re.search(p, n.text, re.I))
-                        self.claim(fp, "fourth_party_statement", f"{name} stated on {n.ts}: files it received from an "
-                                   "affected client are under review.", [n], value=",".join(types) or None,
-                                   patterns=[r"received", r"review"], event_time=n.ts)
+                        quote = pick_quote(n.text, [INCIDENT_WORDS])
+                        self.claim(fp, "fourth_party_statement", f"{name} stated on {n.ts}: \"{quote}\"", [n],
+                                   value=",".join(types) or None, quotes={n.id: quote}, event_time=n.ts)
             if self.level == "L3":
                 self.llm_claims(clauses, "State which bank data this subcontractor handles.",
                                 ["handles_data_types"], fp)

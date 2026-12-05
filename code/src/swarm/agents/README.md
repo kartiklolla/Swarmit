@@ -9,7 +9,7 @@ What this folder gives the other parts, and what it needs from them. Plan refere
 | `host.py` | `SubprocessAgentHost` (production: one `python -I` child per attempt, JSON-RPC over stdio, 10 s kill, signature check, `agent_spawned`/`agent_killed` events). `InProcessAgentHost` (tests only, no isolation). |
 | `runner.py` | Code that runs inside the child: generates the Ed25519 key, runs the agent, signs the result. The protocol is in its docstring. |
 | `base.py` | `BaseAgent`: tool calls, level knobs, claims with exact-quote citations, L3 LLM extraction with grounding check. |
-| `registry.py` | `REGISTRY` (agent_id → code), `code_hash()`, `describe_agents()` (card fields for P4). |
+| `registry.py` | `REGISTRY` (agent_id → code), `code_hash()` (every `swarm` file the agent imports, transitively), `describe_agents()` (card fields for P4). |
 | `taxonomy.py` `kg.py` `contract_reader.py` `transfer_log.py` `assessment_reader.py` `fourth_party.py` `policy.py` `risk_analysis.py` `challenge.py` `exposure.py` | The 12 agents. |
 | `testing.py` | Misbehaving agents (hang, crash, chatty, env probe) used by the host tests only. |
 
@@ -17,7 +17,9 @@ What this folder gives the other parts, and what it needs from them. Plan refere
 
 - `await host.run(card, env, gateway) -> AgentResult`. The host opens the grant itself (`gateway.open_grant`).
 - Failures are **exceptions**, not results:
-  - `AgentKilled`: the agent hung past `kill_after_s` (default 10 s).
+  - `AgentKilled`: the agent used more than `kill_after_s` (default 10 s) of its own time. Time spent waiting
+    for the gateway or LLM does not count, and those calls run off the event loop. Interpreter start-up (until
+    the child says hello) has its own limit, `startup_s` (default 30 s), so a cold start cannot kill an agent.
   - `AgentCrashed`: the agent raised an error, broke the protocol, or returned a bad signature.
   - `UnknownAgent`: a card-only agent was selected.
 
@@ -26,13 +28,15 @@ What this folder gives the other parts, and what it needs from them. Plan refere
   QuickCount returns `"partial"` after its grab is denied.
 - `host.public_keys[attempt_id]` holds the child's public key, for `verify_result`.
 - **What the agents read**:
-  - `entity_set`: `[{"entity_id": "V-07", "type": "vendor" | "fourth_party", "name": "Cobalt Data Services"}]`.
-    Please include `name`: Taxonomy, AssessmentReader and FourthParty search notices by name.
-  - `objective_spec`: optional `data_types` (e.g. `["dob"]`, as named in the data) and `event_date`.
+  - `entity_set`: the orchestrator's `[{"entity_ids": ["V-07"]}]` works as is. Typed items
+    `{"entity_id", "type", "name"}` also work. Names are optional: notices are matched by entity ID.
+  - `objective_spec`: optional `data_types` and `event_date`. Without `data_types`, agents read them from the
+    objective's wording ("date-of-birth" -> `dob`), so TransferLog-O can use the index in S4.
   - `scope`: `{"entity_ids", "time_window": [start, end]}`. `as_of` is the end of the window.
   - `vendor_ref`: pass ContractReader's output straight to FourthParty.
   - `claims`: all claim dicts of the run, for Challenge.
-  - Policy also reads `transfer_findings` if given (for SEC-06).
+  - Policy consumes `transfer_findings` (P4 issue #7): SEC-06 is `met` only when the transfer logs show no
+    unencrypted fields. Without logs it stays `open_question`, even if the vendor attests to encryption.
 - **What the agents produce**:
   - `*_findings` are lists of claim dicts. Transfer findings also carry `feed_id`.
     FourthParty's list may also contain `{"subject", "open_question"}` rows, which are not claims.

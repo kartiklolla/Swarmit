@@ -13,9 +13,7 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 
-from swarm.agents.base import BaseAgent
-
-BOOLEAN = {"true", "false", "yes", "no"}
+from swarm.agents.base import BaseAgent, truth
 
 
 class ChallengeAgent(BaseAgent):
@@ -37,14 +35,20 @@ class ChallengeAgent(BaseAgent):
             if not c.get("citations"):
                 verdicts[c["claim_id"]].update(verdict="unsupported", reason="no citation")
 
-        # Yes/no-style claims conflict when their answers differ; valued claims (exposure_path=FD-3 vs FD-1)
-        # are different statements and only conflict on opposite polarity.
+        # Yes/no claims conflict when their answers differ ('yes', 'Yes' and 'true' are the same answer; a claim
+        # with no value answers by its polarity). Valued claims (exposure_path=FD-3 vs FD-1) are different
+        # statements and only conflict on opposite polarity.
+        def answer(c):
+            t = truth(c.get("value"))
+            return t if t is not None else ("true" if c.get("polarity") == "supports" else "false")
+
         groups = defaultdict(list)
         for c in claims:
             v = c.get("value")
-            groups[(c["subject"], c["predicate"], None if v is None or str(v).lower() in BOOLEAN else v)].append(c)
-        for (subj, pred, _), cs in sorted(groups.items(), key=lambda kv: (kv[0][0], kv[0][1], str(kv[0][2]))):
-            if len({(c.get("polarity"), c.get("value")) for c in cs}) > 1:
+            groups[(c["subject"], c["predicate"], None if v is None or truth(v) else v)].append(c)
+        for (subj, pred, val), cs in sorted(groups.items(), key=lambda kv: (kv[0][0], kv[0][1], str(kv[0][2]))):
+            answers = {answer(c) for c in cs} if val is None else {c.get("polarity") for c in cs}
+            if len(answers) > 1:
                 ids = [c["claim_id"] for c in cs]
                 for c in cs:
                     if verdicts[c["claim_id"]]["verdict"] == "upheld":
@@ -54,7 +58,7 @@ class ChallengeAgent(BaseAgent):
 
         if self.k["check_logs"]:
             for c in claims:
-                if c["predicate"] != "attests_encryption_in_transit" or c.get("value") != "yes":
+                if c["predicate"] != "attests_encryption_in_transit" or truth(c.get("value")) != "true":
                     continue
                 vendor = c["subject"]
                 fields = sorted({x["value"] for x in claims if x["subject"] == vendor
@@ -64,7 +68,7 @@ class ChallengeAgent(BaseAgent):
                 if not plain:
                     continue
                 feeds = sorted({r.fields.get("feed_id") for r in plain})
-                why = [r for r in self.records("changes.search", entity_ids=feeds, window=self.window())
+                why = [r for r in self.records("changes.search", entity_ids=feeds)  # change history has no window
                        if re.search(r"encrypt", r.text, re.I)]
                 first = plain[0]
                 mine = self.claim(vendor, "attestation_contradicted",

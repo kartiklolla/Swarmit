@@ -61,27 +61,58 @@ def parse_date(value) -> date | None:
         return None
 
 
-MONTHS = {m: i + 1 for i, m in enumerate(["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct",
-                                          "nov", "dec"])}
-_DATE_RE = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b|\b(\d{1,2})\s+([A-Z][a-z]{2,8})\.?(?:\s+(\d{4}))?\b")
+_MONTH_NAMES = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
+                "november", "december"]
+MONTHS = {**{m: i + 1 for i, m in enumerate(_MONTH_NAMES)}, **{m[:3]: i + 1 for i, m in enumerate(_MONTH_NAMES)},
+          "sept": 9}
+_DATE_RE = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b|\b(\d{1,2})\s+(" + "|".join(sorted(MONTHS, key=len, reverse=True)) + r")\.?(?:\s+(\d{4}))?\b", re.I)
 
 
-def find_dates(text: str, default_year: int | None = None) -> list[date]:
-    """Dates in free text, in order: ISO '2026-02-09' or '4 February 2026' / '3 Feb' (year from default_year)."""
+def find_dates(text: str, default_year: int | None = None, not_after: date | None = None) -> list[date]:
+    """Dates in free text, in order: ISO '2026-02-09' or '4 February 2026' / '3 Feb'.
+
+    A date written without a year takes `default_year`, or else the year of `not_after`. Given `not_after`
+    (e.g. the end of the window), such a date is never later than it: '28 Dec' read on 2026-02-11 is
+    2025-12-28, not 2026-12-28."""
+    if default_year is None and not_after is not None:
+        default_year = not_after.year
     out = []
     for m in _DATE_RE.finditer(text):
         if m.group(1):
             d = parse_date(m.group(1))
         else:
-            mon = MONTHS.get(m.group(3)[:3].lower())
+            mon = MONTHS.get(m.group(3).lower())
             year = int(m.group(4)) if m.group(4) else default_year
             try:
                 d = date(year, mon, int(m.group(2))) if mon and year else None
+                if d and not m.group(4) and not_after and d > not_after:
+                    d = date(year - 1, mon, int(m.group(2)))
             except ValueError:
                 d = None
         if d:
             out.append(d)
     return out
+
+
+DATA_TYPE_WORDS = {  # data type (as named in the data) -> how people write it
+    "dob": r"\bdates?[- ]of[- ]birth\b|\bdob\b|\bbirth ?dates?\b",
+    "address": r"\b(postal )?address(es)?\b",
+    "account_number": r"\baccount numbers?\b",
+    "id_number": r"\bid numbers?\b|\bnational id\b",
+    "postcode": r"\bpost ?codes?\b|\bzip codes?\b",
+    "card_token": r"\bcard (numbers?|tokens?)\b",
+    "salary": r"\bsalar(y|ies)\b",
+}
+
+
+def data_types_in(text: str) -> list[str]:
+    return sorted(t for t, p in DATA_TYPE_WORDS.items() if re.search(p, text, re.I))
+
+
+def truth(value) -> str | None:
+    """'yes'/'True'/'true' -> 'true', 'no'/'false' -> 'false', anything else -> None."""
+    v = str(value).strip().lower() if value is not None else ""
+    return "true" if v in ("yes", "true", "y") else "false" if v in ("no", "false", "n") else None
 
 
 def as_window(w) -> list[str] | None:
@@ -159,6 +190,8 @@ class BaseAgent:
     def vendor_ids(self) -> list[str]:
         """Vendors and fourth parties under investigation: typed entity_set first, else the scope's IDs."""
         ids = [e["entity_id"] for e in self.entities() if e.get("type", "vendor") in ("vendor", "fourth_party")]
+        ids += [i for e in self.inputs("entity_set") for i in e.get("entity_ids", [])
+                if str(i).startswith(("V-", "FP-"))]
         if not ids:
             ids = list(self.env.scope.get("entity_ids", [])) or list(self.spec().get("entity_ids", []))
         return sorted({i for i in ids if i})
@@ -180,7 +213,9 @@ class BaseAgent:
         return parse_date(w[1]) if w else None
 
     def data_types(self) -> list[str]:
-        return sorted(set(self.spec().get("data_types", []) or self.env.scope.get("data_types", [])))
+        """Data types the task is about: from the spec or scope, else read from the objective's wording."""
+        given = self.spec().get("data_types", []) or self.env.scope.get("data_types", [])
+        return sorted(set(given)) if given else data_types_in(self.env.objective)
 
     # ── claims ──
     def claim(self, subject: str, predicate: str, statement: str, evidence: Iterable[EvidenceRecord], *,
@@ -191,7 +226,8 @@ class BaseAgent:
         pats = list(patterns)
         cits = [Citation(evidence_id=r.id, snapshot_hash=snapshot_hash(r),
                          quote=(quotes or {}).get(r.id) or pick_quote(r.text, pats)) for r in evidence]
-        key = canonical_json([subject, predicate, value, polarity, [r.id for r in evidence]])
+        key = canonical_json([subject, predicate, value, polarity, [r.id for r in evidence],
+                              sorted(set(derived_from)), statement])
         cid = f"{self.agent_id}:{sha256_hex(key)[:12]}"
         c = Claim(claim_id=cid, subject=subject, predicate=predicate, polarity=polarity, value=value,
                   event_time=event_time, statement=statement, citations=cits,
@@ -218,14 +254,15 @@ class BaseAgent:
                     "subject": {"type": "string"}, "predicate": {"type": "string", "enum": predicates},
                     "value": {"type": "string"}, "statement": {"type": "string"},
                     "evidence_id": {"type": "string"}, "quote": {"type": "string"}},
-                "required": ["predicate", "statement", "evidence_id", "quote"]}}},
+                "required": ["subject", "predicate", "value", "statement", "evidence_id", "quote"]}}},
             "required": ["claims"],
         }
         messages = [
             {"role": "system", "content":
                 f"You are the {self.agent_id} agent ({self.capability}). {instruction} "
-                f"Use only these predicates: {', '.join(predicates)}. For every claim give the evidence_id "
-                "and an exact quote copied from that record's text. Do not use outside knowledge."},
+                f"Use only these predicates: {', '.join(predicates)}. For every claim give the evidence_id, "
+                "the value (the specific answer, as instructed), and an exact quote copied from that record's text. "
+                "Do not use outside knowledge."},
             {"role": "user", "content": json.dumps(
                 [{"id": r.id, "text": r.text} for r in sorted(records, key=lambda r: r.id)], ensure_ascii=False)},
         ]
@@ -237,7 +274,9 @@ class BaseAgent:
             quote = item.get("quote") or ""
             if rec is None or item.get("predicate") not in predicates or not quote_matches(quote, rec.text):
                 continue  # ungrounded LLM output is dropped, never passed on
+            value = item.get("value")
             made.append(self.claim(item.get("subject") or default_subject, item["predicate"],
-                                   item.get("statement") or "", [rec], value=item.get("value"),
+                                   item.get("statement") or "", [rec], value=value,
+                                   polarity="refutes" if truth(value) == "false" else "supports",
                                    quotes={rec.id: quote}))
         return made
