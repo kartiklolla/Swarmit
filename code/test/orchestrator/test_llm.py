@@ -55,3 +55,19 @@ def test_mock_llm_records_calls():
     llm = MockLLM({"capabilities": []})
     llm.complete(MSGS, SCHEMA)
     assert len(llm.calls) == 1
+
+
+def test_null_content_from_provider_becomes_llm_unavailable(tmp_path):
+    t = httpx.MockTransport(lambda r: httpx.Response(200, json={"choices": [{"message": {"content": None}}]}))
+    with pytest.raises(LLMUnavailable):
+        LLMClient("https://x/v1", "k", "m", "off", tmp_path, transport=t).complete(MSGS, SCHEMA)
+
+
+def test_corrupt_cassette_is_a_miss_not_a_crash(tmp_path):
+    (tmp_path / f"{cache_key('m', MSGS, SCHEMA)}.json").write_text('{"respo')     # half-written file
+    with pytest.raises(LLMUnavailable):                                          # no key: a clean miss
+        LLMClient(cache_dir=tmp_path, model="m").complete(MSGS, SCHEMA)
+    seen = []
+    live = LLMClient("https://x/v1", "k", "m", "readwrite", tmp_path, transport=_transport(seen))
+    assert live.complete(MSGS, SCHEMA) == {"capabilities": ["kg.dependencies"]} and len(seen) == 1
+    assert not list(tmp_path.glob("*.tmp"))                                      # atomic write left no temp file

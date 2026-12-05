@@ -13,7 +13,6 @@ import json
 
 from swarm.contracts import LLM, Capability, canonical_json, sha256_hex
 from swarm.orchestrator import vocab
-from swarm.orchestrator.llm import LLMUnavailable
 from swarm.orchestrator.models import ObjectiveSpec, Plan, PlanNode
 
 SYSTEM_PROMPT = """You are the planner of a bank's agent-swarm marketplace for third-party (vendor) risk.
@@ -47,7 +46,9 @@ class Planner:
             return self.cache[key].model_copy(update={"source": "cache"})
         proposal, rationale, source = self._propose(spec, objective, catalogue, sources or [])
         plan = validate(proposal, spec, catalogue, key=key, source=source, rationale=rationale)
-        if cacheable:
+        # Cache what the LLM decided, or the fallback when no LLM is configured at all. A fallback caused by a
+        # passing outage is not cached, or the question would keep the reduced plan after the provider recovers.
+        if cacheable and (source == "llm" or self.llm is None):
             self.cache[key] = plan
         return plan
 
@@ -65,7 +66,7 @@ class Planner:
                     {"role": "user", "content": json.dumps(user, sort_keys=True)}]
         try:
             out = self.llm.complete(messages, schema)
-        except LLMUnavailable:
+        except Exception:  # noqa: BLE001 - LLMUnavailable, odd provider replies, broken cache files: all fall back
             return [], "", "fallback"
         caps = out.get("capabilities", []) if isinstance(out, dict) else None
         if not isinstance(caps, list):

@@ -86,3 +86,30 @@ def test_catalogue_change_invalidates_cache():
     _plan(planner, DEMO2)
     _plan(planner, DEMO2, CAPABILITIES[:-1])
     assert len(llm.calls) == 2
+
+
+def test_any_llm_error_falls_back_instead_of_raising():
+    def broken(messages, schema):
+        raise TypeError("the JSON object must be str, not NoneType")
+    plan = _plan(Planner(MockLLM(broken)), DEMO2)
+    assert plan.source == "fallback" and plan.capabilities == EXPECTED[DEMO2]
+
+
+def test_fallback_from_an_outage_is_not_cached():
+    from swarm.orchestrator.llm import LLMUnavailable
+    calls = {"n": 0}
+
+    def flaky(messages, schema):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise LLMUnavailable("timeout")
+        return planner_responder(messages, schema)
+    planner = Planner(MockLLM(flaky))
+    assert _plan(planner, DEMO1).source == "fallback"
+    assert _plan(planner, DEMO1).source == "llm"        # provider back: asked again, not served the fallback
+    assert _plan(planner, DEMO1).source == "cache"
+
+
+def test_fallback_is_cached_when_no_llm_is_configured():
+    planner = Planner(None)
+    assert [_plan(planner, DEMO2).source for _ in range(2)] == ["fallback", "cache"]

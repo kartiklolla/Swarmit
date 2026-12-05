@@ -50,7 +50,10 @@ class LLMClient:
         key = cache_key(self.model, messages, schema)
         path = self.cache_dir / f"{key}.json"
         if self.cache_mode != "off" and path.exists():
-            return json.loads(path.read_text())["response"]
+            try:
+                return json.loads(path.read_text())["response"]
+            except (OSError, ValueError, KeyError, TypeError):
+                pass                      # unreadable or half-written cassette: treat as a miss
         if not (self.api_key and self.base_url and self.model):
             raise LLMUnavailable("no LLM key configured and no cached response")
         response = self._live(messages, schema)
@@ -58,7 +61,9 @@ class LLMClient:
             self.cache_dir.mkdir(parents=True, exist_ok=True)
             body = {"key": key, "request": {"model": self.model, "messages": messages, "schema": schema},
                     "response": response}
-            path.write_text(json.dumps(body, indent=1, sort_keys=True))
+            tmp = path.with_suffix(f".{os.getpid()}.tmp")      # write then rename: readers never see half a file
+            tmp.write_text(json.dumps(body, indent=1, sort_keys=True))
+            os.replace(tmp, path)
         return response
 
     def _live(self, messages: list[dict], schema: dict) -> dict:
@@ -74,7 +79,7 @@ class LLMClient:
                                 headers={"Authorization": f"Bearer {self.api_key}"})
                 r.raise_for_status()
                 return json.loads(r.json()["choices"][0]["message"]["content"])
-        except (httpx.HTTPError, KeyError, IndexError, ValueError) as e:
+        except (httpx.HTTPError, KeyError, IndexError, ValueError, TypeError) as e:   # TypeError: content null
             raise LLMUnavailable(f"LLM call failed: {type(e).__name__}: {e}") from e
 
 
