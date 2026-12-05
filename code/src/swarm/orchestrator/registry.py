@@ -1,9 +1,15 @@
 """Read what the orchestrator needs from P4's data folder (read-only; P4 owns data/).
 
-Used by app.py at integration to build OrchestratorDeps / OrchestratorConfig:
+Used by app.py at integration to build OrchestratorDeps / OrchestratorConfig (P1's wiring from issue #5):
+    from swarm.marketplace import AuditLedger, MarketplaceService, Registry
+    ledger = AuditLedger()              # one hash chain per investigation, shared by P1, P2 and P4
+    market = MarketplaceService(Registry.from_registry_dir("data/registry"), ledger)
+    gateway = Gateway(ledger)           # P4's gateway logs to the same ledger
     settings = load_settings()
     config = OrchestratorConfig(asof=settings["as_of"], domain=settings["domain"])
-    deps = OrchestratorDeps(..., entity_index=load_entity_index(), sources=load_sources(),
+    deps = OrchestratorDeps(marketplace=market, audit=ledger, host=..., gateway=gateway,
+                            cards=market.card, checkpoint=ledger.checkpoint, llm=...,
+                            entity_index=load_entity_index(), sources=load_sources(),
                             discovery_entities=load_vendor_ids(),
                             tokenize=p4_tokenizer(gateway), seal_vault=gateway.seal)
 

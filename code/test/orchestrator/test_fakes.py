@@ -1,5 +1,10 @@
 """The fakes must behave like the real parts will, or every later test proves nothing."""
-from p2_fakes import AGENTS, CAPABILITIES, grade_of, make_card
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(__file__))   # p2_fakes sits next to the tests (no conftest.py)
+from p2_fakes import AGENTS, CAPABILITIES, grade_of, make_card  # noqa: E402
+from p2_fakes import audit, gateway, host, make_orch, market, world  # noqa: E402,F401 - fixtures
 
 from swarm.contracts import TaskEnvelope, Violation, quote_matches
 

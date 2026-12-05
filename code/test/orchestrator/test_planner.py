@@ -1,5 +1,10 @@
+import os
+import sys
+
 import pytest
-from p2_fakes import CAPABILITIES, DEMO1, DEMO2, DEMO3, DEMO4, ENTITY_INDEX, PARAPHRASES, planner_responder
+
+sys.path.insert(0, os.path.dirname(__file__))   # p2_fakes sits next to the tests (no conftest.py)
+from p2_fakes import CAPABILITIES, DEMO1, DEMO2, DEMO3, DEMO4, ENTITY_INDEX, PARAPHRASES, planner_responder  # noqa: E402
 
 from swarm.orchestrator.intake import parse_objective
 from swarm.orchestrator.llm import MockLLM, NoLLM
