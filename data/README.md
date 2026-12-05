@@ -27,7 +27,7 @@ python data/check.py      # schemas, foreign keys, every Challenge Overview elem
 |---|---|
 | `capabilities.yaml` | 11 capabilities: `id, description, consumes, produces` (= `contracts.Capability`) plus `ps_role` and `coverage` (how P1 computes C). Also `intake_types`, `builtin_types`, `domain` |
 | `agents.yaml` | 15 agent cards (= `contracts.AgentCard`): capability mapping, I/O types, levels (cost, sla_ms, knobs), tools, permissions, data class, domains, health. 3 card-only decoys |
-| `tools.yaml` | 13 tools: source file, data class, required permission, args, latency model (`base_ms`, `per_record_ms`, optional `index_on` + `indexed_per_record_ms`) |
+| `tools.yaml` | 13 tools: source file, data class, required permission, args, latency model (`base_ms`, `per_record_ms`, optional `index_on` + `indexed_per_record_ms`). `llm.base_ms`: simulated latency per LLM proxy call |
 | `access.yaml` | data classes, what a swarm may be granted, escalation rules |
 | `seed_scores.yaml` | starting competence R per agent and level |
 

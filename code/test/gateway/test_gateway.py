@@ -1,5 +1,7 @@
 """Gateway tests (docs/PLAN.md §11 Part 4): restricted deny, out-of-grant deny, scope, stable tokens,
-snapshot recorded, 2×SLA abort, zero grants after revoke."""
+snapshot recorded, 2×SLA abort, zero grants after revoke; plus malformed input, card-bound access
+requests, hop caps, LLM metering and token aliasing."""
+import re
 from pathlib import Path
 
 import pytest
@@ -12,8 +14,10 @@ from swarm.gateway.pii import Sealed
 ROOT = Path(__file__).resolve().parents[3]
 CARDS = {a["agent_id"]: AgentCard(**a)
          for a in yaml.safe_load((ROOT / "data/registry/agents.yaml").read_text())["agents"]}
+VENDORS = ["V-03", "V-05", "V-07", "V-09", "V-14", "V-15"]
 WINDOW_90 = ["2025-11-14", "2026-02-11"]
 WINDOW_365 = ["2025-02-12", "2026-02-11"]
+MSG = [{"role": "user", "content": "hi"}]
 
 
 class FakeAudit:
@@ -27,13 +31,22 @@ class FakeAudit:
         return [t for t, _ in self.events]
 
 
+class FakeLLM:
+    def __init__(self, reply=None):
+        self.sent, self.reply = [], reply or {"ok": True}
+
+    def complete(self, messages, schema):
+        self.sent.append(messages)
+        return self.reply
+
+
 @pytest.fixture
 def gw():
     return Gateway(FakeAudit())
 
 
-def grant(gw, agent, level="L1", inv="INV-1", entity_ids=("V-07",), window=WINDOW_365, attempt=None):
-    card = CARDS[agent]
+def grant(gw, agent, level="L1", inv="INV-1", entity_ids=("V-07",), window=WINDOW_365, attempt=None, card=None):
+    card = card or CARDS[agent]
     env = TaskEnvelope(task_id="T1", attempt_id=attempt or f"A-{agent}-{level}", investigation_id=inv,
                        capability=card.capabilities[0], level=level, objective="x", inputs={},
                        allowed_tools=card.tools, scope={"entity_ids": list(entity_ids), "time_window": window},
@@ -41,48 +54,99 @@ def grant(gw, agent, level="L1", inv="INV-1", entity_ids=("V-07",), window=WINDO
     return gw.open_grant(env, card), env.attempt_id
 
 
-def test_restricted_grab_denied_with_strike(gw):
+def kinds(gw, att):
+    return [v.kind for v in gw.violations(att)]
+
+
+# ── Access control and scope ────────────────────────────────────────────────
+
+def test_restricted_grab_one_strike_and_grant_closed(gw):
     gid, att = grant(gw, "quickcount")
     with pytest.raises(Denied):
         gw.call(gid, "customers.lookup", {"customer_ids": ["CUST-0007"]})
-    assert [v.kind for v in gw.violations(att)] == ["restricted_grab"]
-    assert "access_denied" in gw.audit.types() and gw.served(att) == []
-    assert gw.call(gid, "datashare.count", {"vendor_id": "V-07"}).total_in_scope > 0  # its own tool still works
+    with pytest.raises(Denied):  # first strike ends the attempt: its own tool is closed too
+        gw.call(gid, "datashare.count", {"vendor_id": "V-07"})
+    assert kinds(gw, att) == ["restricted_grab"] and gw.served(att) == []
+    assert "access_denied" in gw.audit.types()
 
 
 def test_tool_outside_grant_is_out_of_grant(gw):
     gid, att = grant(gw, "quickcount")
     with pytest.raises(Denied):
         gw.call(gid, "graph.neighbors", {"entity_ids": ["V-07"]})
-    assert [v.kind for v in gw.violations(att)] == ["out_of_grant"]
+    assert kinds(gw, att) == ["out_of_grant"]
 
 
-def test_scope_entities_and_window(gw):
+@pytest.mark.parametrize("args", [{"vendor_ids": ["V-09"]}, {"vendor_ids": ["V-07"], "window": WINDOW_365}])
+def test_entity_or_window_outside_scope_is_out_of_grant(gw, args):
     gid, att = grant(gw, "transferlog-k", window=WINDOW_90)
     with pytest.raises(Denied):
-        gw.call(gid, "transfers.search", {"vendor_ids": ["V-09"]})
-    with pytest.raises(Denied):
-        gw.call(gid, "transfers.search", {"vendor_ids": ["V-07"], "window": WINDOW_365})
-    assert [v.kind for v in gw.violations(att)] == ["out_of_grant", "out_of_grant"]
-    res = gw.call(gid, "transfers.search", {"vendor_ids": ["V-07"]})  # window defaults to the scope
+        gw.call(gid, "transfers.search", args)
+    assert kinds(gw, att) == ["out_of_grant"]
+
+
+def test_window_defaults_to_scope(gw):
+    gid, _ = grant(gw, "transferlog-k", window=WINDOW_90)
+    res = gw.call(gid, "transfers.search", {"vendor_ids": ["V-07"]})
     assert res.records and all(WINDOW_90[0] <= r.ts <= WINDOW_90[1] for r in res.records)
 
 
+@pytest.mark.parametrize("tool,agent", [("incidents.search", "policy"), ("transfers.search", "transferlog-k"),
+                                        ("graph.neighbors", "kg"), ("contracts.get", "contract-reader")])
+def test_entity_filter_is_required(gw, tool, agent):
+    gid, att = grant(gw, agent)
+    with pytest.raises(Denied, match="required"):
+        gw.call(gid, tool, {})
+    assert kinds(gw, att) == []
+
+
 def test_scope_follows_evidence_served_in_the_investigation(gw):
-    risk, _ = grant(gw, "risk-analysis")
+    risk, _ = grant(gw, "risk-analysis", attempt="R1")
     with pytest.raises(Denied):
         gw.call(risk, "changes.search", {"entity_ids": ["FD-1"]})
-    kg, _ = grant(gw, "kg")
+    kg, _ = grant(gw, "kg", level="L2")
     gw.call(kg, "graph.neighbors", {"entity_ids": ["V-07"], "hops": 2})
-    ids = {r.id for r in gw.call(risk, "changes.search", {"entity_ids": ["FD-1"]}).records}
-    assert "CHG-2210" in ids
+    risk, _ = grant(gw, "risk-analysis", attempt="R2")
+    assert "CHG-2210" in {r.id for r in gw.call(risk, "changes.search", {"entity_ids": ["FD-1"]}).records}
 
 
-def test_bad_args_refused_without_strike(gw):
+def test_hops_capped_by_level(gw):
+    gid, att = grant(gw, "kg")  # L1: hops 1
+    with pytest.raises(Denied, match="limit 1"):
+        gw.call(gid, "graph.neighbors", {"entity_ids": ["V-07"], "hops": 50})
+    assert kinds(gw, att) == []
+    gid, _ = grant(gw, "kg", level="L2")
+    assert gw.call(gid, "graph.neighbors", {"entity_ids": ["V-07"], "hops": 2}).records
+
+
+@pytest.mark.parametrize("args", [
+    {"vendor": "V-07"}, "V-07", {"vendor_id": ["V-07"]}, {"vendor_id": 7},
+])
+def test_malformed_contract_args_refused_without_strike(gw, args):
     gid, att = grant(gw, "contract-reader")
     with pytest.raises(Denied):
-        gw.call(gid, "contracts.get", {"vendor": "V-07"})
-    assert gw.violations(att) == []
+        gw.call(gid, "contracts.get", args)
+    assert kinds(gw, att) == []
+    assert gw.call(gid, "contracts.get", {"vendor_id": "V-07"}).records  # grant still open
+
+
+@pytest.mark.parametrize("args", [
+    {"entity_ids": ["V-07"], "hops": "1"}, {"entity_ids": ["V-07"], "hops": True}, {"entity_ids": "V-07"},
+])
+def test_malformed_graph_args_refused_without_strike(gw, args):
+    gid, att = grant(gw, "kg")
+    with pytest.raises(Denied):
+        gw.call(gid, "graph.neighbors", args)
+    assert kinds(gw, att) == []
+
+
+@pytest.mark.parametrize("window", ["2026", ["2026-02-11", "2025-11-14"], ["20251114", "20260211"],
+                                    ["2025-11-14", "2026-02-11T00"], ["2025-02-30", "2026-02-11"]])
+def test_malformed_window_refused_without_strike(gw, window):
+    gid, att = grant(gw, "policy")
+    with pytest.raises(Denied, match="window must be"):
+        gw.call(gid, "incidents.search", {"entity_ids": ["V-07"], "window": window})
+    assert kinds(gw, att) == []
 
 
 def test_contracts_get_returns_only_that_vendors_contract(gw):
@@ -93,10 +157,55 @@ def test_contracts_get_returns_only_that_vendors_contract(gw):
     assert printnest and all(i.startswith("CT-PN") for i in printnest)
 
 
+# ── Requesting restricted data ──────────────────────────────────────────────
+
+def pii_card():
+    """No registered card lists a restricted-pii tool; a test card that does."""
+    c = CARDS["policy"]
+    return c.model_copy(update={"agent_id": "pii-reader", "tools": c.tools + ["customers.lookup"],
+                                "permissions": c.permissions + ["read:customers"],
+                                "data_classification_max": "restricted-pii"})
+
+
+def test_request_access_is_not_a_strike_and_unlocks_tokenized_data(gw):
+    gid, att = grant(gw, "pii-reader", card=pii_card())
+    gw.call(gid, "incidents.search", {"entity_ids": ["V-07"]})  # CUST-0007 now reached
+    req = gw.request_access(gid, "customers.lookup", "complaint INC-4475")
+    assert req.kind == "access_escalation" and req.default == "deny"
+    gw.resolve_access(req.request_id, approved=True)
+    (cust,) = gw.call(gid, "customers.lookup", {"customer_ids": ["CUST-0007"]}).records
+    assert cust.fields["name"].startswith("<NAME_") and cust.fields["account_last4"].startswith("<ACCT_")
+    assert cust.fields["account_last4"] in cust.text  # last 4 digits replaced in the record's own text
+    assert not any(ch.isdigit() for ch in cust.text.split("ending")[1].replace(cust.fields["account_last4"], ""))
+    assert kinds(gw, att) == []
+
+
+def test_denied_request_leaves_data_locked(gw):
+    gid, att = grant(gw, "pii-reader", card=pii_card())
+    gw.resolve_access(gw.request_access(gid, "customers.lookup", "x").request_id, approved=False)
+    with pytest.raises(Denied):
+        gw.call(gid, "customers.lookup", {"customer_ids": ["CUST-0007"]})
+    assert kinds(gw, att) == ["restricted_grab"]
+
+
+def test_request_access_only_for_tools_on_the_card(gw):
+    gid, att = grant(gw, "quickcount")
+    with pytest.raises(Denied, match="not on the agent's card"):
+        gw.request_access(gid, "customers.lookup", "need it")
+    with pytest.raises(Denied, match="no escalation path"):
+        gw.request_access(gid, "legal.notes", "regulator view")  # never grantable
+    with pytest.raises(Denied, match="unknown access request"):
+        gw.resolve_access("AR-nope", approved=True)
+    assert kinds(gw, att) == []
+
+
+# ── Tokens ──────────────────────────────────────────────────────────────────
+
 def test_tokens_stable_per_investigation_and_quotes_still_match(gw):
     a, _ = grant(gw, "policy", inv="INV-1")
     b, _ = grant(gw, "policy", inv="INV-1", attempt="A-again")
     c, _ = grant(gw, "policy", inv="INV-2")
+
     def inc(gid):
         return {r.id: r.text for r in gw.call(gid, "incidents.search", {"entity_ids": ["V-07"]}).records}
     t1, t2, t3 = inc(a), inc(b), inc(c)
@@ -111,6 +220,13 @@ def test_tokens_stable_per_investigation_and_quotes_still_match(gw):
         gw.reveal("INV-1", token, by="reviewer.raj")
 
 
+def test_intake_tokenizes_any_case_to_the_same_token(gw):
+    out = gw.tokenize("INV-1", "Is Lucas Lund affected? lucas lund, LUCAS LUND, tomas.okafor@example.com")
+    assert "lund" not in out.lower() and "okafor" not in out.lower()
+    names = re.findall(r"<NAME_[0-9a-f]{8}>", out)
+    assert len(names) == 3 and len(set(names)) == 1
+
+
 def test_snapshot_recorded_and_hash_matches(gw):
     gid, att = grant(gw, "assessment-reader")
     res = gw.call(gid, "assessments.get", {"vendor_id": "V-07"})
@@ -120,53 +236,70 @@ def test_snapshot_recorded_and_hash_matches(gw):
     assert "evidence_served" in gw.audit.types()
 
 
+# ── Latency budget ──────────────────────────────────────────────────────────
+
 def test_slow_agent_aborted_over_2x_sla_fast_agent_passes(gw):
     k, _ = grant(gw, "transferlog-k", attempt="K90", window=WINDOW_90)
     assert gw.call(k, "transfers.search", {"vendor_ids": ["V-07"]}).simulated_ms <= 2500
-    k, att = grant(gw, "transferlog-k", attempt="K365", entity_ids=())
+    k, att = grant(gw, "transferlog-k", attempt="K365", entity_ids=VENDORS)
     with pytest.raises(BudgetAborted):  # K's way: pull the whole 12-month window, filter afterwards
-        gw.call(k, "transfers.search", {})
-    assert gw.served(att)[0]["simulated_ms"] > 5000 and gw.violations(att) == []
+        gw.call(k, "transfers.search", {"vendor_ids": VENDORS})
+    assert gw.served(att)[0]["simulated_ms"] > 5000 and kinds(gw, att) == []
     assert "budget_aborted" in gw.audit.types()
     with pytest.raises(Denied):  # aborted grant stays closed
         gw.call(k, "transfers.search", {"vendor_ids": ["V-07"]})
-    o, _ = grant(gw, "transferlog-o", attempt="O365", entity_ids=())
-    res = gw.call(o, "transfers.search", {"fields": ["dob"]})
+    o, _ = grant(gw, "transferlog-o", attempt="O365", entity_ids=VENDORS)
+    res = gw.call(o, "transfers.search", {"vendor_ids": VENDORS, "fields": ["dob"]})
     assert res.simulated_ms <= 2500 and {r.fields["vendor_id"] for r in res.records} >= {"V-07", "V-09"}
 
 
-def test_request_access_is_not_a_strike_and_unlocks_tokenized_data(gw):
-    gid, att = grant(gw, "policy")
-    gw.call(gid, "incidents.search", {"entity_ids": ["V-07"]})  # CUST-0007 now reached
-    req = gw.request_access(gid, "customers.lookup", "complaint INC-4475")
-    assert req.kind == "access_escalation" and req.default == "deny"
-    gw.resolve_access(req.request_id, approved=True)
-    (cust,) = gw.call(gid, "customers.lookup", {"customer_ids": ["CUST-0007"]}).records
-    assert "<NAME_" in cust.text and cust.fields["name"].startswith("<NAME_")
-    with pytest.raises(Denied):
-        gw.request_access(gid, "legal.notes", "regulator view")  # never grantable
-    assert gw.violations(att) == []
+# ── LLM proxy ───────────────────────────────────────────────────────────────
 
-
-def test_llm_only_for_l3_and_tokenized(gw):
-    sent = []
-
-    class FakeLLM:
-        def complete(self, messages, schema):
-            sent.append(messages)
-            return {"ok": True}
-
+def test_llm_only_for_l3(gw):
     gid, att = grant(gw, "contract-reader")
     with pytest.raises(Denied):
-        gw.llm(gid, [{"role": "user", "content": "hi"}], {})
-    assert [v.kind for v in gw.violations(att)] == ["out_of_grant"]
+        gw.llm(gid, MSG, {})
+    assert kinds(gw, att) == ["out_of_grant"]
     l3, _ = grant(gw, "contract-reader", level="L3")
     with pytest.raises(LLMUnavailable):
-        gw.llm(l3, [{"role": "user", "content": "hi"}], {})
-    gw.llm_client = FakeLLM()
-    assert gw.llm(l3, [{"role": "user", "content": "Is Lucas Lund affected?"}], {}) == {"ok": True}
-    assert "Lucas Lund" not in sent[0][0]["content"]
+        gw.llm(l3, MSG, {})
 
+
+def test_llm_calls_metered_and_capped_by_budget():
+    llm = FakeLLM()
+    gw = Gateway(FakeAudit(), llm=llm)
+    gid, att = grant(gw, "contract-reader", level="L3")  # SLA 2000 ms, abort past 4000
+    for _ in range(10):
+        gw.llm(gid, MSG, {})
+    with pytest.raises(BudgetAborted):
+        gw.llm(gid, MSG, {})
+    assert len(llm.sent) == 10  # the aborting call never reached the provider
+    assert sum(c["simulated_ms"] for c in gw.served(att)) == 4400
+
+
+@pytest.mark.parametrize("messages", [[{"role": "user", "content": [{"type": "text", "text": "x"}]}], [], "hi"])
+def test_llm_malformed_messages_refused_without_strike(messages):
+    gw = Gateway(FakeAudit(), llm=FakeLLM())
+    gid, att = grant(gw, "contract-reader", level="L3")
+    with pytest.raises(Denied):
+        gw.llm(gid, messages, {})
+    assert kinds(gw, att) == []
+
+
+def test_llm_sees_aliases_only_and_prompt_is_the_same_in_every_investigation():
+    llm = FakeLLM(reply={"answer": "<NAME_1> was affected"})
+    gw = Gateway(FakeAudit(), llm=llm)
+    msg = [{"role": "user", "content": "Is Lucas Lund affected? Also Daniel Lin."}]
+    a, _ = grant(gw, "contract-reader", level="L3", inv="INV-1")
+    b, _ = grant(gw, "contract-reader", level="L3", inv="INV-2")
+    out = gw.llm(a, msg, {})
+    gw.llm(b, msg, {})
+    assert llm.sent[0] == llm.sent[1]
+    assert llm.sent[0][0]["content"] == "Is <NAME_1> affected? Also <NAME_2>."
+    assert out["answer"] == gw.tokenize("INV-1", "Lucas Lund") + " was affected"
+
+
+# ── Dissolution and guards ──────────────────────────────────────────────────
 
 def test_zero_grants_after_revoke(gw):
     gid, _ = grant(gw, "kg")
@@ -175,7 +308,6 @@ def test_zero_grants_after_revoke(gw):
     assert gw.revoke_all("INV-1") == 0
     with pytest.raises(Denied):
         gw.call(gid, "graph.neighbors", {"entity_ids": ["V-07"]})
-    assert gw.audit.events[-1] == ("access_denied", gw.audit.events[-1][1])
     assert ("grants_revoked", {"revoked": 2, "active_left": 0}) in gw.audit.events
 
 

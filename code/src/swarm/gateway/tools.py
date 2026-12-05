@@ -3,21 +3,54 @@
 Pure functions: no grants, no tokens. The gateway wraps them with access control.
 """
 import json
+import re
+from datetime import date
 from pathlib import Path
 
 import yaml
 
 DATA = Path(__file__).resolve().parents[4] / "data"
 
-ENTITY_ARGS = ("vendor_ids", "vendor_id", "entity_ids", "customer_ids")  # values checked against scope
+ENTITY_ARGS = ("vendor_ids", "vendor_id", "entity_ids", "customer_ids")  # required, checked against scope
+LIST_ARGS = {"vendor_ids", "entity_ids", "customer_ids", "fields", "data_types", "ids", "edge_types"}
+STR_ARGS = {"vendor_id", "query", "topic", "matter_id"}
+ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
-def load(data_dir: Path = DATA) -> tuple[dict, dict, dict]:
-    """(tool specs, access policy, evidence rows by source)."""
-    tools = yaml.safe_load((data_dir / "registry" / "tools.yaml").read_text())["tools"]
+def load(data_dir: Path = DATA) -> tuple[dict, dict, dict, dict]:
+    """(tool specs, LLM proxy spec, access policy, evidence rows by source)."""
+    reg = yaml.safe_load((data_dir / "registry" / "tools.yaml").read_text())
     access = yaml.safe_load((data_dir / "registry" / "access.yaml").read_text())
     evidence = {p.stem: [json.loads(line) for line in p.open()] for p in sorted((data_dir / "evidence").glob("*.jsonl"))}
-    return tools, access, evidence
+    return reg["tools"], reg["llm"], access, evidence
+
+
+def _is_date(v) -> bool:
+    try:
+        return isinstance(v, str) and bool(ISO_DATE.fullmatch(v)) and bool(date.fromisoformat(v))
+    except ValueError:
+        return False
+
+
+def bad_args(spec: dict, args) -> str | None:
+    """Why the args are malformed, or None. Args come from agent code: untrusted."""
+    if not isinstance(args, dict):
+        return "args must be an object"
+    if set(args) - set(spec["args"]):
+        return f"unknown args {sorted(set(args) - set(spec['args']))}"
+    for k, v in args.items():
+        if v is None:
+            continue
+        if k in LIST_ARGS and not (isinstance(v, list) and all(isinstance(x, str) for x in v)):
+            return f"{k} must be a list of strings"
+        if k in STR_ARGS and not isinstance(v, str):
+            return f"{k} must be a string"
+        if k == "hops" and not (type(v) is int and v >= 1):
+            return "hops must be a positive integer"
+        if k == "window" and not (isinstance(v, list) and len(v) == 2 and all(map(_is_date, v)) and v[0] <= v[1]):
+            return "window must be [start, end] as YYYY-MM-DD, start <= end"
+    missing = [k for k in spec["args"] if k in ENTITY_ARGS and not args.get(k)]
+    return f"{missing[0]} is required: scope is enforced on it" if missing else None
 
 
 def _list(v) -> list:

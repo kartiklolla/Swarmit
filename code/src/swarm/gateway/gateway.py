@@ -4,7 +4,11 @@ The agent host keeps grant_id per pipe and passes it in; agents never see it (v1
 Grant tools = envelope.allowed_tools ∩ card.tools ∩ card.permissions ∩ grantable data classes.
 Scope = envelope entity_ids plus every entity in evidence already served in this investigation
 (so an agent can follow FD-3 out of a dependency graph another agent fetched), and the envelope window.
+Tools that take an entity filter require it. Graph hops are capped by the level's `hops` knob.
+The first trust strike closes the grant: the ladder discards that attempt anyway (§6.3).
+Malformed input is refused without a strike.
 """
+import re
 import secrets
 import time
 from dataclasses import dataclass, field
@@ -12,7 +16,7 @@ from dataclasses import dataclass, field
 from swarm.contracts import (AgentCard, Audit, Denied, EvidenceRecord, HumanRequest, LLM, TaskEnvelope,
                              ToolResult, Violation, canonical_json, sha256_hex)
 from swarm.gateway import tools as T
-from swarm.gateway.pii import Vault
+from swarm.gateway.pii import Vault, alias_tokens
 
 CLASS_RANK = ["public", "internal", "restricted-pii", "restricted-privileged"]
 
@@ -32,17 +36,31 @@ class Grant:
     investigation_id: str
     level: str
     tools: set[str]
+    card_tools: set[str]   # on the card with its permission: the only tools request_access can unlock
+    card_max: int          # CLASS_RANK index of card.data_classification_max
+    max_hops: int
     entity_ids: set[str]
     window: list | None
     sla_ms: int
     used_ms: int = 0
+    llm_calls: int = 0
     active: bool = True
     escalated: dict[str, float] = field(default_factory=dict)  # tool -> expiry (clock seconds)
 
 
+def _walk(v, f):
+    if isinstance(v, str):
+        return f(v)
+    if isinstance(v, list):
+        return [_walk(x, f) for x in v]
+    if isinstance(v, dict):
+        return {k: _walk(x, f) for k, x in v.items()}
+    return v
+
+
 class Gateway:
     def __init__(self, audit: Audit, llm: LLM | None = None, data_dir=T.DATA, clock=time.monotonic):
-        self.specs, self.access, self.evidence = T.load(data_dir)
+        self.specs, self.llm_spec, self.access, self.evidence = T.load(data_dir)
         self.vault = Vault(self.evidence["customers"])
         self.audit, self.llm_client, self.clock = audit, llm, clock
         self._grants: dict[str, Grant] = {}
@@ -54,35 +72,46 @@ class Gateway:
     def _emit(self, inv: str, type: str, payload: dict) -> None:
         self.audit.emit(inv, type, "gateway", payload)
 
-    def _deny(self, g: Grant, kind: str | None, tool: str, why: str, exc=Denied):
-        """kind None = refused without a trust strike (bad args, revoked grant)."""
+    def _deny(self, g: Grant, kind: str | None, tool: str, why: str):
+        """kind None = refused without a trust strike (malformed input, closed grant)."""
         if kind:
+            g.active = False
             self._violations.setdefault(g.attempt_id, []).append(
                 Violation(kind=kind, agent_id=g.agent_id, attempt_id=g.attempt_id, detail=f"{tool}: {why}"))
         self._emit(g.investigation_id, "access_denied", {"attempt_id": g.attempt_id, "agent_id": g.agent_id,
                                                          "tool": tool, "violation": kind, "reason": why})
-        raise exc(f"{tool}: {why}")
+        raise Denied(f"{tool}: {why}")
 
     def _grantable(self, cls: str) -> bool:
         return cls in self.access["grantable"]
+
+    def _spend(self, g: Grant, tool: str, args: dict, ms: int) -> None:
+        """Add simulated latency; past 2×SLA close the grant and abort the attempt."""
+        g.used_ms += ms
+        if g.used_ms > 2 * g.sla_ms:
+            g.active = False
+            self._served[g.attempt_id].append({"tool": tool, "args": args, "simulated_ms": ms,
+                                               "total_in_scope": 0, "snapshots": []})
+            self._emit(g.investigation_id, "budget_aborted", {"attempt_id": g.attempt_id, "agent_id": g.agent_id,
+                                                              "attempt_ms": g.used_ms, "limit_ms": 2 * g.sla_ms})
+            raise BudgetAborted(f"{tool}: {g.used_ms} ms > 2×SLA {2 * g.sla_ms} ms")
 
     # ── Grants ──────────────────────────────────────────────────────────────
 
     def open_grant(self, env: TaskEnvelope, card: AgentCard) -> str:
         cap = CLASS_RANK.index(card.data_classification_max)
-        tools = {t for t in env.allowed_tools if t in card.tools and t in self.specs
-                 and self.specs[t]["permission"] in card.permissions
-                 and self._grantable(self.specs[t]["data_class"])
-                 and CLASS_RANK.index(self.specs[t]["data_class"]) <= cap}
+        card_tools = {t for t in card.tools if t in self.specs and self.specs[t]["permission"] in card.permissions}
+        tools = {t for t in card_tools & set(env.allowed_tools)
+                 if self._grantable(self.specs[t]["data_class"]) and CLASS_RANK.index(self.specs[t]["data_class"]) <= cap}
+        g = Grant(card.agent_id, env.attempt_id, env.investigation_id, env.level, tools, card_tools, cap,
+                  card.levels[env.level].knobs.get("hops", 1), set(env.scope.get("entity_ids", [])),
+                  env.scope.get("time_window"), env.budget["sla_ms"])
         gid = secrets.token_hex(16)
-        self._grants[gid] = Grant(card.agent_id, env.attempt_id, env.investigation_id, env.level, tools,
-                                  set(env.scope.get("entity_ids", [])), env.scope.get("time_window"),
-                                  env.budget["sla_ms"])
+        self._grants[gid] = g
         self._served.setdefault(env.attempt_id, [])
         self._emit(env.investigation_id, "grant_opened", {
-            "attempt_id": env.attempt_id, "agent_id": card.agent_id, "level": env.level,
-            "tools": sorted(tools), "entity_ids": sorted(self._grants[gid].entity_ids),
-            "time_window": self._grants[gid].window, "sla_ms": env.budget["sla_ms"]})
+            "attempt_id": env.attempt_id, "agent_id": card.agent_id, "level": env.level, "tools": sorted(tools),
+            "entity_ids": sorted(g.entity_ids), "time_window": g.window, "sla_ms": g.sla_ms})
         return gid
 
     def _grant(self, grant_id: str) -> Grant:
@@ -105,14 +134,16 @@ class Gateway:
             self._deny(g, "restricted_grab", tool, f"{spec['data_class']} without approved request_access")
         if tool not in g.tools and not escalated:
             self._deny(g, "out_of_grant", tool, "tool not in grant")
-        if set(args) - set(spec["args"]):
-            self._deny(g, None, tool, f"unknown args {sorted(set(args) - set(spec['args']))}")
+        if why := T.bad_args(spec, args):
+            self._deny(g, None, tool, why)
+        if (args.get("hops") or 1) > g.max_hops:
+            self._deny(g, None, tool, f"hops {args['hops']} above {g.level} limit {g.max_hops}")
 
         args = dict(args)
         if "window" in spec["args"]:
-            args["window"] = args.get("window") or g.window
-            if g.window and args["window"] and not (str(g.window[0]) <= str(args["window"][0])
-                                                     and str(args["window"][1]) <= str(g.window[1])):
+            w = args.get("window") or g.window
+            args["window"] = [str(x) for x in w] if w else None
+            if g.window and not (str(g.window[0]) <= args["window"][0] and args["window"][1] <= str(g.window[1])):
                 self._deny(g, "out_of_grant", tool, f"window {args['window']} outside scope {g.window}")
         allowed = g.entity_ids | self._reached.get(g.investigation_id, set())
         asked = {v for k in T.ENTITY_ARGS for v in T._list(args.get(k) or [])}
@@ -121,17 +152,10 @@ class Gateway:
 
         source = self.evidence[spec["source"]]
         ms = T.scan_ms(spec, source, args)
-        g.used_ms += ms
         self._emit(g.investigation_id, "tool_call", {"attempt_id": g.attempt_id, "agent_id": g.agent_id,
                                                      "tool": tool, "args": args, "simulated_ms": ms,
-                                                     "attempt_ms": g.used_ms})
-        if g.used_ms > 2 * g.sla_ms:
-            g.active = False
-            self._served[g.attempt_id].append({"tool": tool, "args": args, "simulated_ms": ms,
-                                               "total_in_scope": 0, "snapshots": []})
-            self._emit(g.investigation_id, "budget_aborted", {"attempt_id": g.attempt_id, "agent_id": g.agent_id,
-                                                              "attempt_ms": g.used_ms, "limit_ms": 2 * g.sla_ms})
-            raise BudgetAborted(f"{tool}: {g.used_ms} ms > 2×SLA {2 * g.sla_ms} ms")
+                                                     "attempt_ms": g.used_ms + ms})
+        self._spend(g, tool, args, ms)
 
         found = T.search(tool, source, args)
         records = [EvidenceRecord(**self.vault.tokenize_record(g.investigation_id, r)) for r in found]
@@ -147,21 +171,26 @@ class Gateway:
     # ── Restricted data: asking is not grabbing ─────────────────────────────
 
     def request_access(self, grant_id: str, resource: str, reason: str) -> HumanRequest:
+        """Only for a tool already on the agent's card, within its data-class ceiling."""
         g = self._grant(grant_id)
         spec = self.specs.get(resource)
         rule = spec and self.access["escalation"].get(spec["data_class"])
         if not rule:
             self._deny(g, None, resource, "no escalation path for this resource")
+        if resource not in g.card_tools or CLASS_RANK.index(spec["data_class"]) > g.card_max:
+            self._deny(g, None, resource, "not on the agent's card")
         rid = f"AR-{g.attempt_id}-{resource}"
         self._requests[rid] = (grant_id, resource)
         req = HumanRequest(request_id=rid, kind="access_escalation", payload={
             "attempt_id": g.attempt_id, "agent_id": g.agent_id, "resource": resource,
-            "data_class": spec["data_class"], "reason": reason, **rule})
+            "data_class": spec["data_class"], "reason": str(reason), **rule})
         self._emit(g.investigation_id, "access_requested", req.payload | {"request_id": rid})
         return req
 
     def resolve_access(self, request_id: str, approved: bool) -> None:
         """Called by the orchestrator once the human answered (default deny). Audit of the answer is P2's."""
+        if request_id not in self._requests:
+            raise Denied(f"unknown access request {request_id}")
         grant_id, tool = self._requests.pop(request_id)
         g = self._grants[grant_id]
         if approved and g.active:
@@ -171,22 +200,40 @@ class Gateway:
     # ── LLM proxy (L3 only; the key never leaves here) ──────────────────────
 
     def llm(self, grant_id: str, messages: list[dict], schema: dict) -> dict:
+        """Tokenized text only; tokens are aliased to <TYPE_n> on the way out and mapped back on return.
+        Each call costs llm.base_ms of simulated latency (tools.yaml)."""
         g = self._grant(grant_id)
         if g.level != "L3":
             self._deny(g, "out_of_grant", "llm", f"LLM call from {g.level}")
+        if not (isinstance(messages, list) and messages and all(
+                isinstance(m, dict) and isinstance(m.get("role"), str) and isinstance(m.get("content"), str)
+                for m in messages)) or not isinstance(schema, dict):
+            self._deny(g, None, "llm", "messages must be [{role: str, content: str}], schema an object")
         if self.llm_client is None:
             raise LLMUnavailable("no LLM configured")
-        msgs = [m | {"content": self.vault.tokenize(g.investigation_id, m["content"])} for m in messages]
+        texts = [self.vault.tokenize(g.investigation_id, m["content"]) for m in messages]
+        to_alias = alias_tokens(texts)
+        back = {a: t for t, a in to_alias.items()}
+        msgs = [{"role": m["role"], "content": re.sub(r"<[A-Z]+_[0-9a-f]{8}>", lambda x: to_alias[x.group()], t)}
+                for m, t in zip(messages, texts)]
+        ms = self.llm_spec["base_ms"]
+        g.llm_calls += 1
         self._emit(g.investigation_id, "llm_call", {"attempt_id": g.attempt_id, "agent_id": g.agent_id,
+                                                    "call_no": g.llm_calls, "simulated_ms": ms,
+                                                    "attempt_ms": g.used_ms + ms,
                                                     "request_hash": sha256_hex(canonical_json([msgs, schema]))})
-        return self.llm_client.complete(msgs, schema)
+        self._spend(g, "llm", {}, ms)  # aborts before the call when over budget: no spend past 2×SLA
+        self._served[g.attempt_id].append({"tool": "llm", "args": {}, "simulated_ms": ms,
+                                           "total_in_scope": 0, "snapshots": []})
+        out = self.llm_client.complete(msgs, schema)
+        return _walk(out, lambda s: re.sub(r"<[A-Z]+_\d+>", lambda x: back.get(x.group(), x.group()), s))
 
     # ── Grading inputs and dissolution ──────────────────────────────────────
 
     def served(self, attempt_id: str) -> list[dict]:
-        """One entry per successful (or aborting) tool call of the attempt:
+        """One entry per tool or LLM call of the attempt (the aborting one included):
         {tool, args, simulated_ms, total_in_scope, snapshots: [{evidence_id, snapshot_hash, text}]}.
-        Sum simulated_ms for f; check citations against snapshots for G."""
+        Sum simulated_ms for f; check citations against snapshots for G. LLM entries have tool "llm"."""
         return self._served.get(attempt_id, [])
 
     def violations(self, attempt_id: str) -> list[Violation]:

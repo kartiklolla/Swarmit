@@ -112,3 +112,8 @@ tools:
     args: [matter_id]
     base_ms: 50
     per_record_ms: 2
+
+# LLM proxy (Gateway.llm, L3 only). Each call adds base_ms to the attempt's simulated latency,
+# so the 2×SLA abort also caps how many calls one attempt can make.
+llm:
+  base_ms: 400
