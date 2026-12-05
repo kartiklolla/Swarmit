@@ -90,9 +90,13 @@ def validate(proposal: list[str], spec: ObjectiveSpec, catalogue: list[Capabilit
         cands = producers(t)
         if not cands:
             return None
-        # fewest inputs we don't already have, then ID: deterministic, and keeps runtime-only paths
-        # (e.g. FourthParty, which needs vendor_ref) out of the up-front plan
-        return min(cands, key=lambda c: (sum(1 for x in c.consumes if not is_wildcard(x) and not produced(x)), c.id))
+        # fewest inputs we don't already have, then fewest non-intake inputs, then ID. Deterministic, and keeps
+        # runtime-only paths (FourthParty needs vendor_ref) out of the up-front plan even once vendor_ref's
+        # producer is planned.
+        def key(c: Capability):
+            exact = [x for x in c.consumes if not is_wildcard(x)]
+            return (sum(1 for x in exact if not produced(x)), sum(1 for x in exact if x not in vocab.SEED_TYPES), c.id)
+        return min(cands, key=key)
 
     def ensure(cap_id: str, origin: str, stack: tuple[str, ...] = ()) -> None:
         if cap_id in selected or cap_id in stack:

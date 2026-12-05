@@ -84,6 +84,9 @@ class Swarm:
         self.children: list[str] = []
         self.error: str | None = None
         self._hr_seq = 0
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._access_tasks: set[asyncio.Task] = set()
+        self.agent_gateway = SwarmGateway(deps.gateway, self)   # what agents see (routes request_access)
 
     # ── plumbing ────────────────────────────────────────────────────────────
 
@@ -101,6 +104,7 @@ class Swarm:
     # ── lifecycle ───────────────────────────────────────────────────────────
 
     async def run(self) -> None:
+        self._loop = asyncio.get_running_loop()
         try:
             self._form()
             self.set_state(SwarmState.ACTIVE, "swarm formed")
@@ -195,7 +199,8 @@ class Swarm:
 
             res, err = None, None
             try:
-                res = await asyncio.wait_for(self.deps.host.run(card, env, gw), timeout=self.config.safety_kill_s)
+                res = await asyncio.wait_for(self.deps.host.run(card, env, self.agent_gateway),
+                                             timeout=self.config.safety_kill_s)
             except asyncio.TimeoutError:
                 err = f"safety kill: no result within {self.config.safety_kill_s}s"
             except Exception as e:  # noqa: BLE001 - a crashing agent is a normal event here
@@ -241,7 +246,8 @@ class Swarm:
             task_id=n.task_id, attempt_id=f"{n.task_id}#{n.seq}", investigation_id=self.id,
             capability=n.capability, level=listing[1], objective=self.tokenized, inputs=inputs,
             allowed_tools=list(card.tools),
-            scope={"entity_ids": self.spec.entity_ids, "time_window": self.spec.time_window},
+            scope={"entity_ids": self.spec.entity_ids,
+                   "time_window": [self.spec.time_window["start"], self.spec.time_window["end"]]},
             output_type=n.node.produces[0] if n.node.produces else "",
             budget={"sla_ms": spec.sla_ms, "cost": spec.cost, "max_records": self.config.max_records},
             parent_task_id=n.node.parent_task_id, depth=n.node.depth)
@@ -332,16 +338,20 @@ class Swarm:
                    "extra_cost": (to_spec.cost - cost_from) if to_spec else None}
         if to_spec is not None and to_spec.kind == "llm":
             payload["note"] = "sends tokenized text to the external LLM"
-        decision, _ = await self._await_human("upgrade_approval", payload, self.config.approval_timeout_s, n)
+        req = self._new_request("upgrade_approval", payload)
+        decision, _ = await self._await_human(req, self.config.approval_timeout_s, n)
         return decision == "approve"
 
-    async def _await_human(self, kind: str, payload: dict, timeout: float | None,
-                           n: NodeRun | None = None) -> tuple[str, str]:
+    def _new_request(self, kind: str, payload: dict) -> HumanRequest:
         self._hr_seq += 1
-        req = HumanRequest(request_id=f"{self.id}:HR{self._hr_seq}", kind=kind, payload=payload)
+        return HumanRequest(request_id=f"{self.id}:HR{self._hr_seq}", kind=kind, payload=payload)
+
+    async def _await_human(self, req: HumanRequest, timeout: float | None,
+                           n: NodeRun | None = None) -> tuple[str, str]:
+        """Open a request, wait for answer() or the timeout. No answer in time = the request's default (deny)."""
         fut = asyncio.get_running_loop().create_future()
         self.requests[req.request_id], self.open_requests[req.request_id] = fut, req
-        self.emit("human_request_opened", {"request_id": req.request_id, "kind": kind, "payload": payload,
+        self.emit("human_request_opened", {"request_id": req.request_id, "kind": req.kind, "payload": req.payload,
                                            "default": req.default, "timeout_s": timeout})
         if n is not None:
             n.state = NodeState.WAITING_HUMAN
@@ -360,6 +370,32 @@ class Swarm:
             n.state = NodeState.RUNNING
             self._refresh_waiting()
         return decision, by
+
+    # Access escalation (PLAN §5.2 "asking is not grabbing"): an agent asked the gateway for a restricted
+    # resource. P2 shows the request to a human, audits the answer and tells the gateway (default deny).
+    def open_access_request(self, req: HumanRequest) -> None:
+        """Called from SwarmGateway, possibly off the event loop thread, so it only schedules work."""
+        if self._loop is None or self.state in (SwarmState.DISSOLVED, SwarmState.HALTED):
+            self._resolve_access(req.request_id, False)
+            return
+        self._loop.call_soon_threadsafe(self._start_access_wait, req)
+
+    def _start_access_wait(self, req: HumanRequest) -> None:
+        task = asyncio.ensure_future(self._access_wait(req))
+        self._access_tasks.add(task)
+        task.add_done_callback(self._access_tasks.discard)
+
+    async def _access_wait(self, req: HumanRequest) -> None:
+        decision, _ = await self._await_human(req, self.config.approval_timeout_s)
+        self._resolve_access(req.request_id, decision == "approve")
+
+    def _resolve_access(self, request_id: str, approved: bool) -> None:
+        resolve = getattr(self.deps.gateway, "resolve_access", None)
+        if resolve is not None:
+            try:
+                resolve(request_id, approved)
+            except Exception:  # noqa: BLE001 - an unknown/expired request must not break the swarm
+                pass
 
     def answer(self, request_id: str, decision: str, by: str) -> None:
         fut = self.requests.get(request_id)
@@ -411,6 +447,8 @@ class Swarm:
             investigation_id=self.id, objective=self.tokenized, spec=self.spec, claims=self.bb.all_claims(),
             verdicts=self.verdicts, hypotheses=self.bb.get("hypotheses"), swarm=swarm, plan_gaps=self.plan.gaps,
             node_gaps=node_gaps, outcomes=self.outcomes, decision_hash=self.decision_hash())
+        if self.config.narrative and self.deps.llm is not None:
+            self.insight.narrative = consolidator.write_narrative(self.deps.llm, self.insight)
         self.insight_hash = self.insight.content_hash()
         for k in self.insight.contradictions:
             self.emit("contradiction_found", k, actor="consolidator")
@@ -422,9 +460,8 @@ class Swarm:
                   actor="consolidator")
 
     def _open_final_review(self) -> None:
-        self._hr_seq += 1
-        req = HumanRequest(request_id=f"{self.id}:HR{self._hr_seq}", kind="final_review",
-                           payload={"insight_hash": self.insight_hash, "decision_hash": self.insight.decision_hash})
+        req = self._new_request("final_review", {"insight_hash": self.insight_hash,
+                                                 "decision_hash": self.insight.decision_hash})
         self.review_request_id = req.request_id
         self.open_requests[req.request_id] = req
         self.emit("human_request_opened", {"request_id": req.request_id, "kind": req.kind, "payload": req.payload,
@@ -454,13 +491,23 @@ class Swarm:
             if o["blamed"]:
                 o["r"] = 0.0
 
-    def dissolve(self) -> bool:
+    def _deny_pending(self, by: str) -> None:
+        for fut in self.requests.values():
+            if not fut.done():
+                fut.set_result(("deny", by))
+
+    async def dissolve(self) -> bool:
+        self._deny_pending("dissolution")      # open access requests die with the swarm
+        if self._access_tasks:                 # let them log their answer before the dissolution event
+            await asyncio.gather(*list(self._access_tasks), return_exceptions=True)
         left = self.deps.gateway.revoke_all(self.id)
         if left != 0:
             self.halt(f"{left} grants still active after revoke_all", revoke=False)
             return False
         if self.deps.seal_vault:
-            self.deps.seal_vault(self.id)
+            # Tokens are salted per root investigation (v1 D4): keep the root vault open while a child lives.
+            for inv in sorted({self.id, self.root_id} if not self.children else {self.id} - {self.root_id}):
+                self.deps.seal_vault(inv)
         changes = self.deps.marketplace.settle(self.id, self.outcomes)
         verified = self.deps.audit.verify(self.id)
         self.set_state(SwarmState.DISSOLVED, f"review: {self.verdict}")
@@ -474,11 +521,25 @@ class Swarm:
         if self.state in (SwarmState.HALTED, SwarmState.DISSOLVED):
             return
         self.set_state(SwarmState.HALTED, reason)
-        for fut in self.requests.values():
-            if not fut.done():
-                fut.set_result(("deny", "halt"))
+        self._deny_pending("halt")
         if revoke:
             self.deps.gateway.revoke_all(self.id)
+
+
+class SwarmGateway:
+    """The gateway as agents see it: the real one (P4), except that request_access also reaches a human via
+    this swarm. Every other call passes straight through."""
+
+    def __init__(self, inner, swarm: "Swarm"):
+        self._inner, self._swarm = inner, swarm
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+    def request_access(self, grant_id: str, resource: str, reason: str) -> HumanRequest:
+        req = self._inner.request_access(grant_id, resource, reason)
+        self._swarm.open_access_request(req)
+        return req
 
 
 def blame(rejected: list[str], claims: dict[str, dict]) -> set[str]:

@@ -64,4 +64,5 @@ MAX_ATTEMPTS = 4         # attempts per node
 MAX_DIRTY_RERUNS = 1     # re-runs per consumer when a late input arrives
 PASS_Q = 0.7             # quality bar; also needs f == 1 (within SLA) and no violations
 DEFAULT_WINDOW_DAYS = 90
-DEFAULT_ASOF = "2026-02-10"  # the dataset's "today": windows never depend on the wall clock
+DEFAULT_ASOF = "2026-02-12"  # the dataset's "today" (data/scenarios.yaml as_of): never the wall clock
+DEFAULT_DOMAIN = "third_party_risk"  # data/registry/capabilities.yaml domain; agents' cards use it

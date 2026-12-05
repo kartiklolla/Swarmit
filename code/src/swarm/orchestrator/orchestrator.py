@@ -58,7 +58,7 @@ class Orchestrator:
                                            parent_id=investigation_id)
             sw.children.append(child)
             sw.emit("child_swarm_created", {"child_id": child, "note": note}, actor=by)
-        sw.dissolve()
+        await sw.dissolve()
         return child
 
     # ── read side (API + tests) ─────────────────────────────────────────────

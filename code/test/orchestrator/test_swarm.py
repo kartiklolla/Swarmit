@@ -38,7 +38,8 @@ async def test_envelope_carries_scope_inputs_and_budget(make_orch, host):
     orch, inv = await _run(make_orch, DEMO1)
     env = {e.capability: e for e in host.envelopes}
     t = env["evidence.transfers.scan"]
-    assert t.scope["entity_ids"] == ["V-07"] and t.scope["time_window"]["days"] == 90
+    # P4's gateway reads scope.time_window as [start, end] ISO dates
+    assert t.scope == {"entity_ids": ["V-07"], "time_window": ["2025-11-14", "2026-02-12"]}
     assert set(t.inputs) == {"entity_set", "time_window"} and t.budget["sla_ms"] == 1000
     assert t.task_id == f"{inv}:evidence.transfers.scan" and t.attempt_id.endswith("#1")
     ra = env["risk.analyze"]

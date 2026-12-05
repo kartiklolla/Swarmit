@@ -12,6 +12,9 @@ from __future__ import annotations
 from collections import defaultdict
 from statistics import mean
 
+import json
+
+from swarm.contracts import LLM
 from swarm.orchestrator.models import ObjectiveSpec, RiskInsight
 
 CONFIDENCE_FORMULA = "mean(r of accepted results) × 0.9^gaps × 0.95^contradictions"
@@ -77,6 +80,33 @@ def build_insight(*, investigation_id: str, objective: str, spec: ObjectiveSpec,
                        findings=findings, hypotheses=hypotheses, contradictions=contradictions,
                        unsupported=unsupported, gaps=gaps, open_questions=questions, confidence=confidence,
                        confidence_formula=CONFIDENCE_FORMULA, decision_hash=decision_hash)
+
+
+NARRATIVE_PROMPT = """You write a short summary of a third-party risk investigation for a human reviewer.
+Use only the facts provided. Do not add facts, numbers or conclusions that are not in the input.
+Mention contradictions and gaps plainly. At most 120 words.
+Reply with JSON: {"narrative": "..."}"""
+
+
+def write_narrative(llm: LLM, ins: RiskInsight) -> str | None:
+    """Optional LLM summary, always labelled 'unvalidated' (PLAN §4.7). Built only from the template's own
+    fields (tokenized; no run IDs or timestamps, so the LLM cache can replay it). Any failure -> None."""
+    facts = {"objective": ins.objective,
+             "findings": [f["statement"] for f in ins.findings],
+             "hypotheses": [{k: h.get(k) for k in ("id", "statement", "status")} for h in ins.hypotheses],
+             "contradictions": [f"{k['subject']} / {k['predicate']}" for k in ins.contradictions],
+             "unsupported": [u["statement"] for u in ins.unsupported],
+             "gaps": [g.get("capability") or g.get("type") for g in ins.gaps],
+             "confidence": ins.confidence}
+    messages = [{"role": "system", "content": NARRATIVE_PROMPT},
+                {"role": "user", "content": json.dumps(facts, sort_keys=True)}]
+    schema = {"type": "object", "required": ["narrative"], "properties": {"narrative": {"type": "string"}}}
+    try:
+        out = llm.complete(messages, schema)
+    except Exception:  # noqa: BLE001 - no key, provider down, malformed output: the template stands alone
+        return None
+    text = out.get("narrative") if isinstance(out, dict) else None
+    return text.strip()[:2000] if isinstance(text, str) and text.strip() else None
 
 
 def render_markdown(ins: RiskInsight) -> str:

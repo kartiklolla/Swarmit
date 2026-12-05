@@ -15,19 +15,12 @@ Run the tests: `.venv/bin/python -m pytest -q` (venv at the repo root, gitignore
 
 | # | Section | Status |
 |---|---|---|
-| 0 | Setup, this file, fakes (`code/test/orchestrator/p2_fakes.py`, `conftest.py`) | ✅ committed `d12d001` |
-| 1 | Models + LLM client (`models.py`, `llm.py`) | 🟡 written + tested, **not committed** (awaiting Sarthak's read-through) |
-| 2 | Intake (`vocab.py`, `intake.py`), paraphrase test | 🟡 written + tested, not committed |
-| 3 | Planner (`planner.py`): LLM proposal, validation, backward chaining, gaps, fallback, plan cache | 🟡 written + tested, not committed |
-| 4 | Swarm core (`deps.py`, `blackboard.py`, `swarm.py`, `orchestrator.py`) | 🟡 written + tested, not committed |
-| 5 | Recovery ladder, human gates (default deny), runtime recruitment (D6), dirty re-run | 🟡 written + tested, not committed |
-| 6 | Challenge post-stage + consolidator (`consolidator.py`) | 🟡 written + tested, not committed |
-| 7 | Review, child swarm, dissolution, decision hash, full demo-1 flow | 🟡 written + tested, not committed |
-| 8 | (only if time) unvalidated LLM narrative; external access-escalation hook | ☐ not started |
+| 0–7 | Setup, models, LLM, intake, planner, swarm, recovery, consolidator, review/dissolution | ✅ committed (`aaf1c63` … `ed37a77`) |
+| 8 | P4 alignment + access escalation + unvalidated narrative + data loaders (`registry.py`) | ✅ committed |
+| 9 | Fixes from the independent review (/code-review + 3 reviewer agents) | ⏭ next |
 
-Sections 1–7 were built in one go while Sarthak was away (Sarthak asked for that). 90 tests pass, stable over
-repeated runs. **Before anything else, Sarthak reads the explanation and approves; then commit** (one
-commit for 1–7, or split by file if preferred).
+The orchestrator part is feature-complete against PLAN §11.2. What remains is integration (app.py, with the team).
+Tests: 155 in the whole repo (111 of them P2's; 44 contract + P4 gateway), stable over repeated runs.
 
 **P2 "done when" (PLAN §11.2)**: each gets a `test_done_*` test, so `pytest -k done` lists them:
 1. demo-1-shaped flow reaches DISSOLVED (§7) · 2. an upgrade waits and is denied on timeout (§5) ·
@@ -39,6 +32,7 @@ commit for 1–7, or split by file if preferred).
 ```
 orchestrator/
   deps.py          OrchestratorDeps (what we're plugged into) + OrchestratorConfig (limits, timeouts)
+  registry.py      read-only loaders over P4's data/: entity index, capabilities, sources, settings, tokenizer adapter
   models.py        ObjectiveSpec, Plan, PlanNode, NodeState, SwarmState (+ transition table), RiskInsight
   llm.py           LLMClient (OpenAI-compatible, httpx, temp 0, file cache), MockLLM, LLMUnavailable
   vocab.py         requested-output keywords, output → required types, constants (caps, thresholds)
@@ -120,6 +114,34 @@ Nothing in P4's push touches our folders or contracts.py. Things to wire or adju
 - **Agent IDs** are lowercase-kebab (`contract-reader`, `transferlog-k`); only our fakes use other names.
 - PLAN §10.2 gained a `changes.search` tool (P3/P4 concern, not ours).
 
+## Section 8 (what it added, and why)
+
+- **Fixes found by reading P4's data:** default `domain` is now `third_party_risk` (P1's domain filter would have
+  rejected every agent with our old `third_party`); default as-of is `2026-02-12` (scenarios.yaml); the envelope's
+  `scope.time_window` is now `[start, end]`, which P4's gateway indexes (a dict would crash the first tool call).
+  A test pins our defaults to P4's files, so drift shows up as a failing test.
+- **Access escalation:** agents get a `SwarmGateway` wrapper instead of the bare gateway. All calls pass through,
+  but `request_access` also opens an `access_escalation` HumanRequest on the swarm (audited). `answer()` routes the
+  decision; no answer in time = deny; then we call P4's `gateway.resolve_access(request_id, approved)`. Requests still
+  open at dissolution are denied (and logged) *before* `swarm_dissolved`. The agent is not blocked by this; asking is
+  not a strike. `open_access_request` is thread-safe (`call_soon_threadsafe`) in case P3 calls the gateway from a
+  worker thread.
+- **Narrative:** after the template insight is built, the LLM may write ≤120 words from the template's own fields,
+  labelled "unvalidated". It is inside the insight hash, so the reviewer approves exactly what they saw. Any LLM
+  failure leaves it `None`. `OrchestratorConfig.narrative=False` turns it off.
+- **Vault sealing:** P4's tokens are salted per investigation ID and we tokenize the objective under the *root*
+  ID. At dissolution we seal this swarm's own ID, plus the root, unless a child swarm is still using it.
+- **`registry.py`** gives app.py one-liners: `load_entity_index()` (names + aliases + IDs, ambiguous aliases
+  dropped), `load_capabilities()`, `load_sources()` (planner prompt: tool, source, data class, args, no contents),
+  `load_settings()` (as_of, domain, demo users, scenario objectives), `p4_tokenizer(gateway)`.
+- **Producer choice tie-break:** fewest missing inputs, then fewest non-intake inputs, then ID. This keeps
+  FourthParty out of the up-front plan on the real catalogue too (it no longer relies on alphabetical luck).
+- Tests against the real data: our defaults match P4's files, real entity IDs, the scenario objectives are the
+  demo objectives, the real-catalogue plans (LLM and fallback), demo 1 on the real catalogue, a full wired run on
+  P4's **real Gateway** (tokenizer, grant from our envelope, escalation round trip, revoke, seal), and a guard that
+  no orchestrator file reads `eval/expected_outcomes.yaml`.
+- Fakes now report `served()` in P4's real shape: `[{tool, args, simulated_ms, total_in_scope, snapshots: [{evidence_id, snapshot_hash, text}]}]`.
+
 ## More decisions made while building 1–7
 
 - **Months are 365/12 days**, so "12 months" and "last year" give the same window and the same spec. (They
@@ -148,7 +170,13 @@ Nothing in P4's push touches our folders or contracts.py. Things to wire or adju
   `sys.path` (conftest does that).
 - asyncio_mode = auto, so `async def test_*` just works.
 
-## Next step
+## Next step (updated)
+
+1. Fix the findings of the independent review (section 9).
+2. Integration (team): app.py wiring as in `registry.py`'s docstring; real P1 marketplace + P3 host replace the
+   fakes; re-check every item under "Cross-team items" (P1 ctx keys, history shape; P3 claim predicates and IDs).
+
+## Old next-step notes
 
 1. Sarthak reviews sections 1–7 (explanation given in chat), then commit.
 2. Optional section 8: an LLM narrative in the insight, labelled "unvalidated"; a hook so P4's

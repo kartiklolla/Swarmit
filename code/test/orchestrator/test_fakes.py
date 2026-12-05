@@ -32,8 +32,8 @@ def test_select_enforces_maker_checker_for_challenge(market):
 async def test_host_default_result_cites_served_evidence(world, host, gateway):
     env = _env("evidence.transfers.scan")
     res = await host.run(make_card("TransferLog-K"), env, gateway)
-    snap = gateway.served(env.attempt_id)[0]
-    assert quote_matches(res.claims[0].citations[0].quote, snap["tokenized_text"])
+    snap = gateway.served(env.attempt_id)[0]["snapshots"][0]
+    assert quote_matches(res.claims[0].citations[0].quote, snap["text"])
     assert world.runs[env.attempt_id] == ("TransferLog-K", "L1")
 
 

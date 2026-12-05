@@ -96,16 +96,17 @@ def make_card(agent_id: str) -> AgentCard:
 @dataclass
 class World:
     runs: dict[str, tuple[str, str]] = field(default_factory=dict)         # attempt_id -> (agent, level)
-    served: dict[str, list[dict]] = field(default_factory=dict)            # attempt_id -> snapshots
+    served: dict[str, list[dict]] = field(default_factory=dict)            # attempt_id -> tool calls (P4 shape)
     violations: dict[str, list[Violation]] = field(default_factory=dict)   # attempt_id -> violations
     scripts: dict[str, Callable] = field(default_factory=dict)             # agent_id -> fn(env, world)
     grades: dict[tuple[str, str], list[Grade]] = field(default_factory=dict)  # (agent, level) -> queue
 
     def serve(self, attempt_id: str, evidence_id: str, text: str) -> Citation:
-        """Record a snapshot as the gateway would, and return a citation that matches it."""
+        """Record a tool call the way P4's Gateway.served() reports it, and return a matching citation."""
         h = sha256_hex(text)
         self.served.setdefault(attempt_id, []).append(
-            {"evidence_id": evidence_id, "sha256": h, "tokenized_text": text})
+            {"tool": "fake.get", "args": {}, "simulated_ms": 0, "total_in_scope": 1,
+             "snapshots": [{"evidence_id": evidence_id, "snapshot_hash": h, "text": text}]})
         return Citation(evidence_id=evidence_id, snapshot_hash=h, quote=text)
 
 
@@ -250,6 +251,7 @@ class FakeGateway:
         self.world = world
         self.revoked: list[str] = []
         self.grants_left_after_revoke = 0
+        self.resolved: list[tuple[str, bool]] = []   # resolve_access calls from the orchestrator
 
     def open_grant(self, env, card) -> str:
         return f"G:{env.attempt_id}"
@@ -263,6 +265,9 @@ class FakeGateway:
     def request_access(self, grant_id, resource, reason) -> HumanRequest:
         return HumanRequest(request_id=f"AR:{grant_id}", kind="access_escalation",
                             payload={"resource": resource, "reason": reason})
+
+    def resolve_access(self, request_id: str, approved: bool) -> None:
+        self.resolved.append((request_id, approved))
 
     def served(self, attempt_id: str) -> list[dict]:
         return list(self.world.served.get(attempt_id, []))
@@ -287,6 +292,7 @@ class FakeHost:
     async def run(self, card: AgentCard, env: TaskEnvelope, gateway) -> AgentResult:
         self.envelopes.append(env)
         self.world.runs[env.attempt_id] = (card.agent_id, env.level)
+        self.world.last_gateway, self.world.last_card = gateway, card   # scripts that call the gateway use these
         fn = self.world.scripts.get(card.agent_id) or default_result
         out = fn(env, self.world)
         if inspect.isawaitable(out):
@@ -442,6 +448,9 @@ PLANNER_ANSWERS = {
 
 def planner_responder(messages, schema):
     import json as _json
+    if "narrative" in schema.get("properties", {}):
+        facts = _json.loads(messages[-1]["content"])
+        return {"narrative": f"{len(facts['findings'])} findings, {len(facts['contradictions'])} contradictions."}
     if "requested_outputs" in _json.dumps(schema) and "capabilities" not in schema.get("properties", {}):
         return {"requested_outputs": []}
     spec = _json.loads(messages[-1]["content"])["spec"]

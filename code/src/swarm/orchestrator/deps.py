@@ -34,5 +34,6 @@ class OrchestratorConfig:
     budget_cost: int = 100                 # total listing cost one investigation may spend
     max_records: int = 10_000
     min_level: str = "L1"
-    domain: str = "third_party"
+    domain: str = vocab.DEFAULT_DOMAIN
     asof: str = vocab.DEFAULT_ASOF
+    narrative: bool = True                 # ask the LLM for a summary, labelled "unvalidated"
