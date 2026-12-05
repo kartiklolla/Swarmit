@@ -161,10 +161,43 @@ class HumanRequest(BaseModel):
     default: Literal["deny"] = "deny"
 
 
+# ── Audit event catalogue (docs/PLAN.md §10.4) ──────────────────────────────
+
+EventType = Literal[
+    # Part 2 orchestrator
+    "investigation_created", "objective_parsed", "plan_proposed", "plan_validated", "capability_gap",
+    "swarm_state_changed", "task_delegated", "result_received", "artifact_posted", "need_detected",
+    "agent_released", "human_request_opened", "human_request_answered", "claim_challenged",
+    "contradiction_found", "insight_assembled", "review_decision", "child_swarm_created", "swarm_dissolved",
+    # Part 1 marketplace
+    "candidates_considered", "candidate_rejected", "agent_selected", "result_graded", "recovery_decided",
+    "score_changed", "agent_quarantined", "agent_reinstated", "audit_checkpoint",
+    # Part 4 gateway
+    "grant_opened", "tool_call", "evidence_served", "access_denied", "access_requested", "llm_call",
+    "budget_aborted", "pii_revealed", "grants_revoked",
+    # Part 3 agent host
+    "agent_spawned", "agent_killed",
+]
+
+# What the audit trail must show (PS R11 + Challenge Overview "Auditability") -> events that prove it.
+AUDIT_COVERAGE: dict[str, list[str]] = {
+    "discovery": ["plan_proposed", "candidates_considered"],
+    "selection_and_rejection": ["agent_selected", "candidate_rejected"],
+    "delegation": ["task_delegated", "need_detected"],
+    "data_and_tool_use": ["grant_opened", "tool_call", "access_denied", "llm_call"],
+    "evidence": ["evidence_served"],
+    "results_returned": ["result_received", "result_graded"],
+    "disagreements": ["claim_challenged", "contradiction_found"],
+    "final_assembly": ["insight_assembled"],
+    "reviewer_actions": ["review_decision", "human_request_answered"],
+    "dissolution": ["grants_revoked", "swarm_dissolved"],
+}
+
+
 class Event(BaseModel):
     seq: int
     investigation_id: str
-    type: str
+    type: EventType
     actor: str
     payload: dict
     prev_hash: str
@@ -188,7 +221,7 @@ class Marketplace(Protocol):  # Part 1
 
 
 class Audit(Protocol):  # Part 1
-    def emit(self, investigation_id: str, type: str, actor: str, payload: dict) -> Event: ...
+    def emit(self, investigation_id: str, type: EventType, actor: str, payload: dict) -> Event: ...
     def verify(self, investigation_id: str) -> bool: ...
 
 

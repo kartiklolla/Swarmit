@@ -391,7 +391,7 @@ class HumanRequest(BaseModel):
     payload: dict; default: Literal["deny"] = "deny"
 
 class Event(BaseModel):              # [v1 D11] also the future UI's only input
-    seq: int; investigation_id: str; type: str; actor: str
+    seq: int; investigation_id: str; type: EventType; actor: str   # EventType: §10.4
     payload: dict; prev_hash: str; hash: str
 ```
 
@@ -408,7 +408,7 @@ class Marketplace(Protocol):                                    # Part 1
     def quarantine(self, agent_id: str, reason: str) -> None: ...
 
 class Audit(Protocol):                                          # Part 1
-    def emit(self, investigation_id: str, type: str, actor: str, payload: dict) -> Event: ...
+    def emit(self, investigation_id: str, type: EventType, actor: str, payload: dict) -> Event: ...
     def verify(self, investigation_id: str) -> bool: ...
 
 class Orchestrator(Protocol):                                   # Part 2
@@ -498,6 +498,38 @@ Notes:
   and the two TransferLog vendors (v1: "two competing retrieval vendors") came from earlier decisions.
 - **Listing count:** 12 runnable agents × 3 levels, minus QuickCount's two missing levels, gives 34; the
   three card-only agents bring it to about 37. Card-only agents need no executor (Part 3 builds 12).
+
+### 10.4 Audit event catalogue [new names; requirements from PS R11 + Challenge Overview "Auditability"]
+
+`EventType` in `contracts.py` is a fixed set, so every part logs the same names and the UI has one stream to
+read. Each part emits through `Audit.emit` (single writer, v1 D11).
+
+| Emitted by | Event types |
+|---|---|
+| P2 Orchestrator | `investigation_created` `objective_parsed` `plan_proposed` (payload says cache or LLM) `plan_validated` `capability_gap` `swarm_state_changed` `task_delegated` `result_received` `artifact_posted` `need_detected` `agent_released` `human_request_opened` `human_request_answered` `claim_challenged` `contradiction_found` `insight_assembled` `review_decision` `child_swarm_created` `swarm_dissolved` |
+| P1 Marketplace | `candidates_considered` `candidate_rejected` `agent_selected` `result_graded` `recovery_decided` `score_changed` `agent_quarantined` `agent_reinstated` `audit_checkpoint` |
+| P4 Gateway | `grant_opened` `tool_call` `evidence_served` `access_denied` `access_requested` `llm_call` `budget_aborted` `pii_revealed` `grants_revoked` |
+| P3 Agent host | `agent_spawned` (public key + code hash, v1 D10) `agent_killed` |
+
+**What the trail must show → the events that prove it** (`AUDIT_COVERAGE` in `contracts.py`):
+
+| Requirement | Events |
+|---|---|
+| Discovery (agents considered) | `plan_proposed`, `candidates_considered` |
+| Selection and rejection | `agent_selected`, `candidate_rejected` |
+| Delegation | `task_delegated`, `need_detected` |
+| Data and tool use | `grant_opened`, `tool_call`, `access_denied`, `llm_call` |
+| Evidence | `evidence_served` |
+| Results returned | `result_received`, `result_graded` |
+| Disagreements | `claim_challenged`, `contradiction_found` |
+| Final assembly | `insight_assembled` |
+| Reviewer actions | `review_decision`, `human_request_answered` |
+| Dissolution | `grants_revoked`, `swarm_dissolved` |
+
+- `test_contracts.py` checks that every requirement maps to real event types.
+- The demo 1 end-to-end test (§11.3) must also assert that each requirement's events actually appear in the
+  run's audit log.
+- New event types are added to `EventType` through the shared-file PR (§11.1).
 
 ---
 

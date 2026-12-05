@@ -1,8 +1,10 @@
+from typing import get_args
+
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
-from swarm.contracts import (AgentResult, Citation, Claim, canonical_json, quote_matches,
-                             sign_result, verify_result)
+from swarm.contracts import (AUDIT_COVERAGE, AgentResult, Citation, Claim, EventType, canonical_json,
+                             quote_matches, sign_result, verify_result)
 
 
 def _result(quote: str) -> AgentResult:
@@ -35,3 +37,11 @@ def test_signature_roundtrip_and_forgery_rejected():
     assert not verify_result(pub, forged)
     other = Ed25519PrivateKey.generate().public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
     assert not verify_result(other, res)
+
+
+def test_audit_catalogue_covers_every_requirement():
+    types = get_args(EventType)
+    assert len(types) == len(set(types))
+    for requirement, events in AUDIT_COVERAGE.items():
+        assert events, requirement
+        assert set(events) <= set(types), (requirement, set(events) - set(types))
