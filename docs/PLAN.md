@@ -443,7 +443,7 @@ class Gateway(Protocol):                                        # Part 4
 | `evidence.assessment.read` | entity_set → assessment_findings | Evidence Retrieval |
 | `third_party.fourth_party.assess` | vendor_ref → assessment_findings | (recruited at runtime) |
 | `exposure.count` | entity_set, dependency_graph → exposure_count | (demo 3) |
-| `policy.check` | contract_findings, assessment_findings, taxonomy_class → policy_findings | Policy |
+| `policy.check` | contract_findings, assessment_findings, transfer_findings, taxonomy_class → policy_findings | Policy |
 | `risk.analyze` | dependency_graph, *_findings → hypotheses | Risk Analysis |
 | `regulatory.notification.assess` | hypotheses → notification_view | (gap: only listing ineligible) |
 | `evidence.challenge` | claims → verdicts | Evidence Challenge (post-stage) |

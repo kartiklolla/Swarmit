@@ -8,10 +8,13 @@ PII tokens use the ROOT investigation (env.scope["root_investigation_id"], defau
 swarm sees the same tokens as its root (v1 D4).
 An approved access request holds for that agent in that investigation until it expires or revoke_all,
 so later attempts get it too: the human usually answers after the asking attempt has ended.
+An approval only unlocks a tool that is on the card AND in the task's allowed_tools.
 Tools that take an entity filter require it. Graph hops are capped by the level's `hops` knob.
 The first trust strike closes the grant: the ladder discards that attempt anyway (§6.3).
-Malformed input is refused without a strike.
+Malformed input (unknown tool, bad args) is refused without a strike.
+Bad input from the orchestrator (level not on the card, a second root for one investigation) raises ValueError.
 """
+import copy
 import re
 import secrets
 import time
@@ -41,6 +44,7 @@ class Grant:
     root: str              # vault key: tokens are stable per root investigation
     level: str
     tools: set[str]
+    allowed: set[str]      # env.allowed_tools: the task's own limit, which an approval cannot widen
     card_tools: set[str]   # on the card with its permission: the only tools request_access can unlock
     card_max: int          # CLASS_RANK index of card.data_classification_max
     max_hops: int
@@ -106,13 +110,19 @@ class Gateway:
     # ── Grants ──────────────────────────────────────────────────────────────
 
     def open_grant(self, env: TaskEnvelope, card: AgentCard) -> str:
+        if env.level not in card.levels:
+            raise ValueError(f"{card.agent_id} has no level {env.level}")
+        if not isinstance(env.budget.get("sla_ms"), int):
+            raise ValueError("envelope budget needs sla_ms")
+        root = env.scope.get("root_investigation_id") or env.investigation_id
+        if self._roots.setdefault(env.investigation_id, root) != root:
+            raise ValueError(f"{env.investigation_id} already has root {self._roots[env.investigation_id]}, not {root}")
         cap = CLASS_RANK.index(card.data_classification_max)
         card_tools = {t for t in card.tools if t in self.specs and self.specs[t]["permission"] in card.permissions}
         tools = {t for t in card_tools & set(env.allowed_tools)
                  if self._grantable(self.specs[t]["data_class"]) and CLASS_RANK.index(self.specs[t]["data_class"]) <= cap}
-        root = env.scope.get("root_investigation_id") or env.investigation_id
-        self._roots[env.investigation_id] = root
-        g = Grant(card.agent_id, env.attempt_id, env.investigation_id, root, env.level, tools, card_tools, cap,
+        g = Grant(card.agent_id, env.attempt_id, env.investigation_id, root, env.level, tools,
+                  set(env.allowed_tools), card_tools, cap,
                   card.levels[env.level].knobs.get("hops", 1), set(env.scope.get("entity_ids", [])),
                   env.scope.get("time_window"), env.budget["sla_ms"])
         gid = secrets.token_hex(16)
@@ -135,10 +145,10 @@ class Gateway:
 
     def call(self, grant_id: str, tool: str, args: dict) -> ToolResult:
         g = self._grant(grant_id)
-        spec = self.specs.get(tool)
+        spec = self.specs.get(tool) if isinstance(tool, str) else None
         if spec is None:
-            self._deny(g, "out_of_grant", tool, "no such tool")
-        escalated = tool in g.card_tools and self._approved.get(
+            self._deny(g, None, str(tool)[:64], "no such tool")
+        escalated = tool in g.card_tools and tool in g.allowed and self._approved.get(
             (g.investigation_id, g.agent_id, tool), 0) > self.clock()
         if not self._grantable(spec["data_class"]) and not escalated:
             self._deny(g, "restricted_grab", tool, f"{spec['data_class']} without approved request_access")
@@ -184,12 +194,14 @@ class Gateway:
         """Only for a tool already on the agent's card, within its data-class ceiling.
         Asking again while the same request is pending returns that request."""
         g = self._grant(grant_id)
-        spec = self.specs.get(resource)
+        spec = self.specs.get(resource) if isinstance(resource, str) else None
         rule = spec and self.access["escalation"].get(spec["data_class"])
         if not rule:
-            self._deny(g, None, resource, "no escalation path for this resource")
+            self._deny(g, None, str(resource)[:64], "no escalation path for this resource")
         if resource not in g.card_tools or CLASS_RANK.index(spec["data_class"]) > g.card_max:
             self._deny(g, None, resource, "not on the agent's card")
+        if resource not in g.allowed:
+            self._deny(g, None, resource, "not in this task's allowed tools")
         rid = f"AR-{g.attempt_id}-{resource}"
         if rid in self._requests:
             return self._requests[rid][2]
@@ -246,11 +258,13 @@ class Gateway:
     def served(self, attempt_id: str) -> list[dict]:
         """One entry per tool or LLM call of the attempt (the aborting one included):
         {tool, args, simulated_ms, total_in_scope, snapshots: [{evidence_id, snapshot_hash, text}]}.
-        Sum simulated_ms for f; check citations against snapshots for G. LLM entries have tool "llm"."""
-        return self._served.get(attempt_id, [])
+        Sum simulated_ms for f; check citations against snapshots for G. LLM entries have tool "llm".
+        Returns a copy: grading inputs can't be edited through it."""
+        return copy.deepcopy(self._served.get(attempt_id, []))
 
     def violations(self, attempt_id: str) -> list[Violation]:
-        return self._violations.get(attempt_id, [])
+        """A copy: a strike can't be erased through it."""
+        return copy.deepcopy(self._violations.get(attempt_id, []))
 
     def _root(self, investigation_id: str) -> str:
         return self._roots.get(investigation_id, investigation_id)

@@ -1,7 +1,11 @@
 """Section 8: access escalation routed to a human, and the unvalidated narrative."""
 import asyncio
+import os
+import sys
 
-from p2_fakes import DEMO1, DEMO3, default_result
+sys.path.insert(0, os.path.dirname(__file__))   # p2_fakes sits next to the tests (no conftest.py)
+from p2_fakes import DEMO1, DEMO3, ask_access, default_result  # noqa: E402
+from p2_fakes import audit, gateway, host, make_orch, market, world  # noqa: E402,F401 - fixtures
 
 from swarm.orchestrator.llm import MockLLM
 
@@ -9,7 +13,7 @@ from swarm.orchestrator.llm import MockLLM
 def asking_agent(requests: list):
     """An agent that *asks* for restricted data instead of grabbing it (PLAN §5.2: asking is not grabbing)."""
     def run(env, w):
-        req = w.last_gateway.request_access(f"G:{env.attempt_id}", "customers.lookup", "need counts by data type")
+        req = ask_access(env, w, "customers.lookup", "need counts by data type")
         requests.append(req)
         return default_result(env, w)
     return run

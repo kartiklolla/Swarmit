@@ -19,9 +19,10 @@ Run the tests: `.venv/bin/python -m pytest -q` (venv at the repo root, gitignore
 | 8 | P4 alignment + access escalation + unvalidated narrative + data loaders (`registry.py`) | ✅ committed |
 | 9 | Fixes from the independent review (/code-review + 3 reviewer agents) | ✅ committed |
 | 10 | Fixes from the second /code-review (4 commits) | ✅ committed |
+| 11 | Follow-ups from the team's comments on #3 (P4) and #5 (P1) | ✅ built, tested |
 
 The orchestrator part is feature-complete against PLAN §11.2. What remains is integration (app.py, with the team).
-Tests: 210 in the whole repo (162 of them P2's; 48 contract + P4 gateway), stable over repeated runs.
+Tests: 215 in the whole repo (167 of them P2's; 48 contract + P4 gateway), stable over repeated runs.
 
 **P2 "done when" (PLAN §11.2)**: each gets a `test_done_*` test, so `pytest -k done` lists them:
 1. demo-1-shaped flow reaches DISSOLVED (§7) · 2. an upgrade waits and is denied on timeout (§5) ·
@@ -70,7 +71,7 @@ orchestrator/
 - **Wildcard consumes** (`risk.analyze` consumes `*_findings`) are optional inputs. They are never expanded
   during backward chaining, so FourthParty is not planned up front. It is recruited only when `vendor_ref`
   appears at runtime. A node still *waits* for every planned producer whose type matches its wildcard.
-- **Fakes** live in `p2_fakes.py`, not conftest, so tests can import helpers. conftest adds the folder to
+- **Fakes and fixtures** live in `p2_fakes.py`; there is no conftest (see Section 11). Each test file adds its folder to
   `sys.path`. The `p2_` prefix avoids module-name clashes with other parts' tests. The fake world uses
   vendor IDs V-07 Cobalt Data Services, V-12 PrintNest and V-19 Cobalt Logistics (noise). Those IDs are
   ours; P4's real data may differ, which is why the entity index is injected.
@@ -114,6 +115,32 @@ Nothing in P4's push touches our folders or contracts.py. Things to wire or adju
   and the ready-queue handle both. With the real list, RiskAnalysis no longer waits for Policy.
 - **Agent IDs** are lowercase-kebab (`contract-reader`, `transferlog-k`); only our fakes use other names.
 - PLAN §10.2 gained a `changes.search` tool (P3/P4 concern, not ours).
+
+## Section 11: follow-ups from the team's issue comments (2026-12-05)
+
+- **#3, P4's comment: agents must not write their own grant or read other agents' evidence.**
+  - `SwarmGateway` (what P2 hands the host) now has only `open_grant`, `call`, `llm`, `request_access`.
+    `served` and `violations` are gone; P2 reads them from the real gateway itself when grading.
+  - `open_grant` only accepts the exact envelope and card P2 issued, while that attempt is running. It opens the
+    grant from P2's own copy, and gives the same grant back if asked twice.
+  - `call` / `llm` / `request_access` only accept a grant opened through the wrapper, while its attempt is
+    running. When the attempt ends (result, crash or safety kill) its grant stops working here.
+  - Refusals raise `contracts.Denied`, as P4's gateway does, so the host treats them as an ordinary denial.
+  - The host (P3) still opens the grant (decision unchanged). Keeping `open_grant` away from the agent code
+    *inside* the host, and filling in the grant ID for it, is P3's job (v1 D3).
+- **#5, P1's follow-up:**
+  - Validator violations arrive with `agent_id=""` (grade() doesn't know the agent). `_violations` fills in the
+    attempt's agent and attempt ID before history, outcomes and `on_failure` see them.
+  - `conftest.py` is gone. With `--import-mode=importlib`, a conftest under `code/` registers the repo's `code/`
+    folder as a package called `code`. That hides the stdlib `code` module pdb needs, so a direct
+    `pytest code/test/orchestrator` run crashed on Python 3.13 (Windows). The fixtures are now in `p2_fakes.py`
+    and each test file imports them. A test guards against a conftest coming back.
+  - app.py wiring: `registry.py`'s docstring now shows P1's version (`cards=market.card`,
+    `checkpoint=ledger.checkpoint`, one `AuditLedger` shared by P1, P2 and P4).
+  - Not done yet: P1's optional "real marketplace in one flow test". `p1/marketplace` isn't on the remote, so
+    there's nothing to import. Add it once P1 merges.
+- **Fakes:** `FakeHost` records `world.handed[attempt_id] = (gateway, card)`. `open_grant(env, world)` and
+  `ask_access(env, world, resource, reason)` do what a real host does, so scripts no longer invent grant IDs.
 
 ## Section 10: second /code-review fixes
 
@@ -162,7 +189,7 @@ What changed in P2:
   - A second `review()` is refused (flag set before any await); `dissolve()` is idempotent.
   - `review(..., insight_hash=)` binds the approval to the hash the reviewer saw.
   - Approvals (upgrade/access) can't come from the requester; `config.approvers` restricts who may approve. Denying is always allowed.
-  - Agents get a `SwarmGateway` exposing only open_grant/call/llm/request_access/served/violations.
+  - Agents get a `SwarmGateway` exposing only open_grant/call/llm/request_access (served/violations removed in §11).
   - The final review must go through `review()`.
 - **Access escalation:**
   - A duplicate request ID is one request.
@@ -257,7 +284,7 @@ What changed in P2:
 ## Gotchas
 
 - `pytest.ini` uses `--import-mode=importlib`: test modules can't import siblings unless the folder is on
-  `sys.path` (conftest does that).
+  `sys.path` (each test file does that in its first lines; there is no conftest).
 - asyncio_mode = auto, so `async def test_*` just works.
 
 ## Next step (updated)
