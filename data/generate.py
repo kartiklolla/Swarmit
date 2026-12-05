@@ -142,11 +142,29 @@ CONTRACTS = [
     ("CT-PN-A9", ["FP-01", "V-07"], "2024-02-12", "Article 9 - Safeguards. Files at rest are held on encrypted volumes; files in motion travel over secured channels."),
     ("CT-PN-A11", ["FP-01", "V-07"], "2024-02-12", "Article 11 - Inspection. Cobalt, and any client of Cobalt, may examine PrintNest's premises and records once a year."),
     ("CT-PN-A14", ["FP-01", "V-07"], "2024-02-12", "Article 14 - Remuneration. Cobalt pays PrintNest per thousand items enclosed."),
-    # Other vendors (noise)
-    ("CT-15-S9", ["V-15"], "2022-09-01", "9. Security Incident Notification. Supplier shall notify Harbor Bank of any Security Incident within 48 hours of discovery."),
-    ("CT-15-S14", ["V-15"], "2022-09-01", "14. Subcontracting. Supplier shall not subcontract any Services without Harbor Bank's prior written consent."),
-    ("CT-09-S6", ["V-09"], "2024-01-15", "6. Data Scope. Supplier receives only aggregated postcode and customer segment data. No direct identifiers are provided."),
+    # Other vendors: standard headings, so questions beyond the demos get full answers (not in the demo story)
+    ("CT-03-S5", ["V-03"], "2022-07-01", "5. Data Protection and Encryption. Supplier shall encrypt all payroll files in transit over SFTP and at rest."),
+    ("CT-03-S9", ["V-03"], "2022-07-01", "9. Security Incident Notification. Supplier shall notify Harbor Bank of any Security Incident within 72 hours of discovery."),
+    ("CT-03-S12", ["V-03"], "2022-07-01", "12. Audit Rights. Harbor Bank may audit Supplier once a year on 30 days' notice. Supplier shall provide a current SOC 2 Type II report every year."),
+    ("CT-03-S14", ["V-03"], "2022-07-01", "14. Subcontracting. Supplier shall not subcontract any Services without Harbor Bank's prior written consent."),
+    ("CT-05-S5", ["V-05"], "2021-05-01", "5. Data Protection and Encryption. Supplier shall encrypt card data in transit and at rest as required by PCI DSS."),
     ("CT-05-S8", ["V-05"], "2021-05-01", "8. Card Data. Supplier shall comply with PCI DSS and process only tokenised card numbers."),
+    ("CT-05-S9", ["V-05"], "2021-05-01", "9. Security Incident Notification. Supplier shall notify Harbor Bank of any Security Incident within 24 hours of discovery."),
+    ("CT-05-S12", ["V-05"], "2021-05-01", "12. Audit Rights. Harbor Bank may audit Supplier on 15 days' notice. Supplier shall provide its PCI DSS attestation of compliance every year."),
+    ("CT-05-S14", ["V-05"], "2021-05-01", "14. Subcontracting. Supplier may subcontract card processing only to PCI DSS compliant processors, with Harbor Bank's prior written consent."),
+    ("CT-09-S5", ["V-09"], "2024-01-15", "5. Data Protection and Encryption. Supplier shall encrypt all Harbor Bank Data in transit and at rest."),
+    ("CT-09-S6", ["V-09"], "2024-01-15", "6. Data Scope. Supplier receives only aggregated postcode and customer segment data. No direct identifiers are provided."),
+    ("CT-09-S9", ["V-09"], "2024-01-15", "9. Security Incident Notification. Supplier shall notify Harbor Bank of any Security Incident within 96 hours of discovery."),
+    ("CT-09-S12", ["V-09"], "2024-01-15", "12. Audit Rights. Harbor Bank may audit Supplier once every two years on 30 days' notice."),
+    ("CT-09-S14", ["V-09"], "2024-01-15", "14. Subcontracting. Supplier may subcontract analytics hosting after giving Harbor Bank 30 days' written notice."),
+    ("CT-14-S5", ["V-14"], "2023-09-01", "5. Data Protection and Encryption. Supplier shall encrypt archived records at rest and in transit."),
+    ("CT-14-S9", ["V-14"], "2023-09-01", "9. Security Incident Notification. Supplier shall notify Harbor Bank of any Security Incident within 72 hours of discovery."),
+    ("CT-14-S12", ["V-14"], "2023-09-01", "12. Audit Rights. Harbor Bank may audit Supplier once a year on 30 days' notice. Supplier shall provide a current SOC 2 Type II report every year."),
+    ("CT-14-S14", ["V-14"], "2023-09-01", "14. Subcontracting. Supplier shall not subcontract any Services without Harbor Bank's prior written consent."),
+    ("CT-15-S5", ["V-15"], "2022-09-01", "5. Data Protection and Encryption. Supplier shall encrypt all identity documents and Harbor Bank Data in transit and at rest."),
+    ("CT-15-S9", ["V-15"], "2022-09-01", "9. Security Incident Notification. Supplier shall notify Harbor Bank of any Security Incident within 48 hours of discovery."),
+    ("CT-15-S12", ["V-15"], "2022-09-01", "12. Audit Rights. Harbor Bank may audit Supplier once a year on 30 days' notice. Supplier shall provide a current SOC 2 Type II report every year."),
+    ("CT-15-S14", ["V-15"], "2022-09-01", "14. Subcontracting. Supplier shall not subcontract any Services without Harbor Bank's prior written consent."),
 ]
 
 
@@ -216,6 +234,8 @@ ASSESSMENTS = [
     ("AS-05-PCI", ["V-05"], "2025-07-01", "PCI DSS attestation of compliance for Northwind Card Processing, valid to 2026-06-30."),
     ("AS-09-Q25", ["V-09"], "2025-05-02", "Brightline questionnaire 2025: We receive only aggregated postcode and segment data from Harbor Bank and hold no dates of birth."),
     ("AS-03-Q25", ["V-03"], "2025-04-18", "Atlas Payroll questionnaire 2025: employee data encrypted in transit and at rest; no subcontractors."),
+    ("AS-03-SOC2", ["V-03"], "2025-06-30", "SOC 2 Type II report for Atlas Payroll Services, period 2024-04-01 to 2025-03-31, issued 2025-06-30, no exceptions."),
+    ("AS-14-SOC2", ["V-14"], "2025-03-01", "SOC 2 Type II report for Sterling Archive, period 2023-12-01 to 2024-11-30, issued 2025-03-01, one exception on access reviews."),
 ]
 
 NOTICES = [

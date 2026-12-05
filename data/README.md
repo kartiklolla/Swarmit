@@ -56,9 +56,9 @@ Agents cite `text`; `fields` holds the structured values.
 |---|---|---|---|
 | `entities` (`vendors.get`) | 32 | internal | `name, type, aliases`, vendor `tier, service` |
 | `graph` (`graph.neighbors`) | 37 | internal | `src, relation, dst, status` |
-| `contracts` (`contracts.get`) | 19 | internal | `contract_id`, `vendor_id` (the contracting party; one row per clause) |
+| `contracts` (`contracts.get`) | 37 | internal | `contract_id`, `vendor_id` (the contracting party; one row per clause) |
 | `transfers` (`transfers.search`) | 1730 | internal | `feed_id, vendor_id, fields, unencrypted_fields, record_count, protocol` |
-| `assessments` (`assessments.get`) | 8 | internal | — |
+| `assessments` (`assessments.get`) | 10 | internal | — |
 | `notices` (`notices.search`) | 6 | public | — |
 | `incidents` (`incidents.search`) | 6 | internal | — (two contain customer names: tokenizer input) |
 | `changes` (`changes.search`) | 6 | internal | — |
