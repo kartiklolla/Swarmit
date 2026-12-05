@@ -45,7 +45,7 @@ class Orchestrator:
 
     async def answer(self, request_id: str, decision: str, by: str) -> None:
         for sw in self.swarms.values():
-            if request_id in sw.requests:
+            if request_id in sw.requests or request_id in sw.open_requests:   # final review: clear error
                 return sw.answer(request_id, decision, by)
         raise KeyError(f"no open request {request_id}")
 

@@ -18,9 +18,10 @@ Run the tests: `.venv/bin/python -m pytest -q` (venv at the repo root, gitignore
 | 0–7 | Setup, models, LLM, intake, planner, swarm, recovery, consolidator, review/dissolution | ✅ committed (`aaf1c63` … `ed37a77`) |
 | 8 | P4 alignment + access escalation + unvalidated narrative + data loaders (`registry.py`) | ✅ committed |
 | 9 | Fixes from the independent review (/code-review + 3 reviewer agents) | ✅ committed |
+| 10 | Fixes from the second /code-review (4 commits) | ✅ committed |
 
 The orchestrator part is feature-complete against PLAN §11.2. What remains is integration (app.py, with the team).
-Tests: 187 in the whole repo (143 of them P2's; 44 contract + P4 gateway), stable over repeated runs.
+Tests: 206 in the whole repo (162 of them P2's; 44 contract + P4 gateway), stable over repeated runs.
 
 **P2 "done when" (PLAN §11.2)**: each gets a `test_done_*` test, so `pytest -k done` lists them:
 1. demo-1-shaped flow reaches DISSOLVED (§7) · 2. an upgrade waits and is denied on timeout (§5) ·
@@ -113,6 +114,26 @@ Nothing in P4's push touches our folders or contracts.py. Things to wire or adju
   and the ready-queue handle both. With the real list, RiskAnalysis no longer waits for Policy.
 - **Agent IDs** are lowercase-kebab (`contract-reader`, `transferlog-k`); only our fakes use other names.
 - PLAN §10.2 gained a `changes.search` tool (P3/P4 concern, not ours).
+
+## Section 10: second /code-review fixes
+
+- **LLM:**
+  - Any planner LLM error falls back (not just LLMUnavailable).
+  - LLMClient treats a broken cassette as a miss, turns null content into LLMUnavailable, and writes cassettes
+    atomically.
+  - Only LLM plans (or fallback plans when no LLM is configured) are cached, so an outage doesn't pin a
+    reduced plan.
+- **Intake:**
+  - More number words.
+  - Unknown counts (few/several) and 0 keep the default window, so a window is never inverted.
+  - Aliases use `(?<!\w)…(?!\w)` so names ending in punctuation match.
+- **Report:** agent coverage values are coerced; superseded answers are excluded from confidence and evidence gaps.
+- **Re-runs:**
+  - The earlier answer stays until the re-run succeeds; a failed re-run keeps it (node stays DONE, reason says
+    so, `capability_gap` with `stage: rerun, kept_previous: true`).
+  - A node running when new input arrives is accepted first, then re-run.
+- **Halt:** a closing swarm starts no new attempts.
+- **API:** `answer()` on the final-review ID raises ReviewError ("use review()"), not KeyError.
 
 ## Section 9: review fixes (2026-12-05)
 
@@ -237,7 +258,7 @@ What changed in P2:
 
 ## Next step (updated)
 
-1. Re-review sections 8–9 (/code-review) and fix anything it finds.
+1. Push `orchestrator` and open the PR into main (all commits are local so far).
 2. Integration (team): app.py wiring as in `registry.py`'s docstring; real P1 marketplace + P3 host replace the
    fakes; re-check every item under "Cross-team items" (P1 ctx keys, history shape; P3 claim predicates and IDs).
 

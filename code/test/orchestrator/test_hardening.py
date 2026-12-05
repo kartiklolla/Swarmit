@@ -80,8 +80,10 @@ async def test_final_review_is_not_answerable_through_answer(make_orch):
     inv = await orch.investigate(DEMO2, "analyst")
     await orch.wait(inv)
     req = orch.open_requests(inv)[0]
-    with pytest.raises(KeyError):
+    with pytest.raises(ReviewError, match="review"):
         await orch.answer(req.request_id, "approve", "reviewer")
+    with pytest.raises(KeyError):
+        await orch.answer("no-such-request", "approve", "reviewer")
 
 
 # ── access escalation edge cases ────────────────────────────────────────────
