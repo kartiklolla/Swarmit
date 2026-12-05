@@ -63,7 +63,7 @@ capabilities:
   - id: policy.check
     ps_role: Policy
     description: Check facts about a vendor against third-party risk and security policies; report each clause as met or breached.
-    consumes: [contract_findings, assessment_findings, taxonomy_class]
+    consumes: [contract_findings, assessment_findings, transfer_findings, taxonomy_class]
     produces: [policy_findings]
     coverage: none
 

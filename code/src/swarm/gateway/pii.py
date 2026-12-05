@@ -66,6 +66,8 @@ class Vault:
     def reveal(self, inv: str, token: str) -> str:
         if inv in self._sealed:
             raise Sealed(inv)
+        if token not in self._tokens.get(inv, {}):
+            raise ValueError(f"unknown token {token} in {inv}")
         return self._tokens[inv][token]
 
     def seal(self, inv: str) -> None:

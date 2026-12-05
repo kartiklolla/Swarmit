@@ -134,7 +134,7 @@ agents:
     version: 1.0.0
     code_hash: pending
     capabilities: [policy.check]
-    consumes: [contract_findings, assessment_findings, taxonomy_class]
+    consumes: [contract_findings, assessment_findings, transfer_findings, taxonomy_class]
     produces: [policy_findings]
     levels: *lv_std
     tools: [policies.get, incidents.search]
@@ -248,7 +248,7 @@ agents:
     version: 1.2.0
     code_hash: n/a
     capabilities: [policy.check]
-    consumes: [contract_findings, assessment_findings, taxonomy_class]
+    consumes: [contract_findings, assessment_findings, transfer_findings, taxonomy_class]
     produces: [policy_findings]
     levels: *lv_one
     tools: [policies.get, incidents.search]

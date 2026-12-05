@@ -379,3 +379,80 @@ def test_late_approval_after_dissolution_grants_nothing(gw):
     gw.call(late, "incidents.search", {"entity_ids": ["V-07"]})  # CUST-0007 in scope: only the lock remains
     with pytest.raises(Denied, match="without approved request_access"):
         gw.call(late, "customers.lookup", {"customer_ids": ["CUST-0007"]})
+
+
+# ── Re-audit ────────────────────────────────────────────────────────────────
+
+def test_approval_never_widens_the_tasks_allowed_tools(gw):
+    card = pii_card()
+    first, _ = grant(gw, "pii-reader", card=card, attempt="t1")
+    gw.call(first, "incidents.search", {"entity_ids": ["V-07"]})
+    gw.resolve_access(gw.request_access(first, "customers.lookup", "r").request_id, approved=True)
+    env = TaskEnvelope(task_id="T", attempt_id="t2", investigation_id="INV-1", capability="policy.check", level="L1",
+                       objective="x", inputs={}, allowed_tools=["policies.get"], scope={"entity_ids": ["V-07"]},
+                       output_type="policy_findings", budget={"sla_ms": 2000})
+    narrow = gw.open_grant(env, card)
+    with pytest.raises(Denied, match="restricted"):
+        gw.call(narrow, "customers.lookup", {"customer_ids": ["CUST-0007"]})
+    env = env.model_copy(update={"attempt_id": "t3"})
+    with pytest.raises(Denied, match="allowed tools"):
+        gw.request_access(gw.open_grant(env, card), "customers.lookup", "r")
+
+
+@pytest.mark.parametrize("tool", [["graph.neighbors"], None, 7, "graph.nope"])
+def test_unknown_or_non_string_tool_refused_without_strike(gw, tool):
+    gid, att = grant(gw, "kg")
+    with pytest.raises(Denied, match="no such tool"):
+        gw.call(gid, tool, {"entity_ids": ["V-07"]})
+    assert kinds(gw, att) == []
+    assert gw.call(gid, "graph.neighbors", {"entity_ids": ["V-07"]}).records  # grant still open
+
+
+def test_non_string_resource_refused_without_strike(gw):
+    gid, att = grant(gw, "kg")
+    with pytest.raises(Denied, match="no escalation path"):
+        gw.request_access(gid, {"x": 1}, "r")
+    assert kinds(gw, att) == []
+
+
+def test_served_and_violations_are_copies(gw):
+    gid, att = grant(gw, "assessment-reader")
+    gw.call(gid, "assessments.get", {"vendor_id": "V-07"})
+    gw.served(att)[0]["snapshots"].append({"evidence_id": "FAKE", "snapshot_hash": "x", "text": "x"})
+    assert "FAKE" not in {s["evidence_id"] for s in gw.served(att)[0]["snapshots"]}
+    q, qatt = grant(gw, "quickcount")
+    with pytest.raises(Denied):
+        gw.call(q, "customers.lookup", {"customer_ids": ["CUST-0001"]})
+    gw.violations(qatt).clear()
+    assert kinds(gw, qatt) == ["restricted_grab"]
+
+
+def test_second_root_for_an_investigation_is_rejected(gw):
+    grant(gw, "policy", inv="INV-5", attempt="r1")
+    card = CARDS["policy"]
+    env = TaskEnvelope(task_id="T", attempt_id="r2", investigation_id="INV-5", capability="policy.check",
+                       level="L1", objective="x", inputs={}, allowed_tools=card.tools,
+                       scope={"entity_ids": ["V-07"], "root_investigation_id": "INV-1"},
+                       output_type="policy_findings", budget={"sla_ms": 2000})
+    with pytest.raises(ValueError, match="already has root"):
+        gw.open_grant(env, card)
+
+
+def test_orchestrator_mistakes_raise_clear_errors(gw):
+    card = CARDS["quickcount"]
+    env = TaskEnvelope(task_id="T", attempt_id="q2", investigation_id="INV-1", capability="exposure.count",
+                       level="L2", objective="x", inputs={}, allowed_tools=card.tools, scope={"entity_ids": ["V-07"]},
+                       output_type="exposure_count", budget={"sla_ms": 2000})
+    with pytest.raises(ValueError, match="no level L2"):
+        gw.open_grant(env, card)
+    with pytest.raises(ValueError, match="sla_ms"):
+        gw.open_grant(env.model_copy(update={"level": "L1", "budget": {}}), card)
+    with pytest.raises(ValueError, match="unknown token"):
+        gw.reveal("INV-1", "<NAME_deadbeef>", by="reviewer.raj")
+
+
+def test_policy_consumes_transfer_findings():
+    """Issue #7: Policy needs TransferLog's findings to judge SEC-06 from the logs."""
+    caps = {c["id"]: c for c in yaml.safe_load((ROOT / "data/registry/capabilities.yaml").read_text())["capabilities"]}
+    assert "transfer_findings" in caps["policy.check"]["consumes"]
+    assert all(c.consumes == caps["policy.check"]["consumes"] for c in CARDS.values() if "policy.check" in c.capabilities)
