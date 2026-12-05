@@ -11,9 +11,29 @@ export interface Move {
   phase: MovePhase
 }
 
-const APPROACH_MS = 520
-const RIDE_MS = 1000
-const SETTLE_MS = 380
+const APPROACH_MS = 360
+const RIDE_MS = 700
+const SETTLE_MS = 240
+
+const RANK: Record<ColumnId, number> = { bazaar: 0, picked: 1, working: 2, needs: 3, done: 4 }
+
+/**
+ * One hop at a time along bazaar -> picked -> working -> done, so a card that the
+ * backend finished in milliseconds is still seen being hired and doing the work.
+ * "needs you" is only entered when that is really where the card belongs, and any
+ * move backwards (a swap, a quarantine) goes straight there.
+ */
+function stepToward(from: ColumnId, to: ColumnId): ColumnId {
+  if (from === to) return to
+  if (RANK[to] < RANK[from]) return to
+  const path: ColumnId[] = ["bazaar", "picked", "working", "needs", "done"]
+  for (const c of path) {
+    if (RANK[c] <= RANK[from]) continue
+    if (c === "needs" && to !== "needs") continue
+    return RANK[c] <= RANK[to] ? c : to
+  }
+  return to
+}
 
 const ORDER = Object.fromEntries(COLUMNS.map((c, i) => [c, i])) as Record<ColumnId, number>
 
@@ -21,7 +41,7 @@ const ORDER = Object.fromEntries(COLUMNS.map((c, i) => [c, i])) as Record<Column
  * Holds a displayed layout alongside the true one and lets the board catch up one
  * card at a time, so a burst of events is still watchable hop by hop.
  */
-export function useMoveQueue(trueCards: BoardCard[]) {
+export function useMoveQueue(trueCards: BoardCard[], snap = false) {
   const shown = useRef(new Map<string, ColumnId>())
   const started = useRef(false)
   const busy = useRef(false)
@@ -30,8 +50,10 @@ export function useMoveQueue(trueCards: BoardCard[]) {
   const latest = useRef(trueCards)
   latest.current = trueCards
 
+  // First paint snaps only for a run that is already over; a live run starts every
+  // card in the Bazaar so the viewer sees it get hired.
   if (!started.current && trueCards.length) {
-    for (const c of trueCards) shown.current.set(c.id, c.column)
+    for (const c of trueCards) shown.current.set(c.id, snap ? c.column : "bazaar")
     started.current = true
   }
 
@@ -59,7 +81,7 @@ export function useMoveQueue(trueCards: BoardCard[]) {
       }
       for (const c of cards) {
         if (!shown.current.has(c.id)) {
-          shown.current.set(c.id, c.column)
+          shown.current.set(c.id, c.kind === "gap" ? c.column : "bazaar")
           dirty = true
         }
       }
@@ -71,10 +93,12 @@ export function useMoveQueue(trueCards: BoardCard[]) {
       if (!target) return
 
       busy.current = true
-      setMove({ id: target.id, from: shown.current.get(target.id)!, to: target.column, phase: "approach" })
+      const from = shown.current.get(target.id)!
+      const hop = stepToward(from, target.column)
+      setMove({ id: target.id, from, to: hop, phase: "approach" })
 
       after(APPROACH_MS, () => {
-        shown.current.set(target.id, target.column)
+        shown.current.set(target.id, hop)
         setTick((t) => t + 1)
         setMove((m) => (m ? { ...m, phase: "ride" } : m))
         after(RIDE_MS, () => {
@@ -99,5 +123,7 @@ export function useMoveQueue(trueCards: BoardCard[]) {
   }, [])
 
   const cards = trueCards.map((c) => ({ ...c, column: shown.current.get(c.id) ?? c.column }))
-  return { cards, move }
+  /** Every card has reached its real column and nothing is in flight. */
+  const settled = move === null && trueCards.every((c) => shown.current.get(c.id) === c.column)
+  return { cards, move, settled }
 }

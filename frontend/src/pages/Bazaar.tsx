@@ -69,7 +69,11 @@ export default function Bazaar() {
     () => deriveBoard(agents, live.investigation, live.events).cards,
     [agents, live.investigation, live.events],
   )
-  const { cards, move } = useMoveQueue(trueCards)
+  const settledOnLoad = useRef<boolean | null>(null)
+  if (settledOnLoad.current === null && live.investigation) {
+    settledOnLoad.current = ["IN_REVIEW", "DISSOLVED", "HALTED"].includes(live.investigation.state)
+  }
+  const { cards, move, settled } = useMoveQueue(trueCards, settledOnLoad.current ?? false)
 
   const byColumn = useMemo(() => {
     const out = Object.fromEntries(COLUMNS.map((c) => [c, [] as typeof cards])) as Record<
@@ -122,8 +126,8 @@ export default function Bazaar() {
     if (move.phase === "approach") {
       const p = cardPoint(move.id)
       if (!p) return
-      const a = animate(mx, p.x, { type: "spring", stiffness: 90, damping: 18 })
-      const b = animate(my, p.y, { type: "spring", stiffness: 90, damping: 18 })
+      const a = animate(mx, p.x, { type: "spring", stiffness: 70, damping: 20 })
+      const b = animate(my, p.y, { type: "spring", stiffness: 70, damping: 20 })
       return () => {
         a.stop()
         b.stop()
@@ -134,8 +138,8 @@ export default function Bazaar() {
       const follow = () => {
         const p = cardPoint(move.id)
         if (p) {
-          mx.set(p.x)
-          my.set(p.y)
+          mx.set(mx.get() + (p.x - mx.get()) * 0.18)
+          my.set(my.get() + (p.y - my.get()) * 0.18)
         }
         raf = requestAnimationFrame(follow)
       }
@@ -158,14 +162,16 @@ export default function Bazaar() {
   const reportReady =
     state === "IN_REVIEW" || (state === "DISSOLVED" && Boolean(live.investigation?.insight))
 
+  // Hand over to the report only once the board has finished showing every hop,
+  // otherwise a fast backend yanks the viewer away mid-animation.
   useEffect(() => {
-    if (!id || state !== "IN_REVIEW") return
+    if (!id || state !== "IN_REVIEW" || !settled) return
     const key = `report-seen-${id}`
     if (sessionStorage.getItem(key)) return
     sessionStorage.setItem(key, "1")
-    const t = window.setTimeout(() => navigate(`/report/${id}`), 1500)
+    const t = window.setTimeout(() => navigate(`/report/${id}`), 1800)
     return () => window.clearTimeout(t)
-  }, [id, state, navigate])
+  }, [id, state, settled, navigate])
 
   return (
     <div className="dark flex h-dvh flex-col bg-background text-foreground">
