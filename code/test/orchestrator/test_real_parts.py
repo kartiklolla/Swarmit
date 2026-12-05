@@ -12,6 +12,7 @@ from swarm.agents import InProcessAgentHost
 from swarm.gateway.gateway import Gateway
 from swarm.marketplace import AuditLedger, MarketplaceService, Registry
 from swarm.orchestrator import Orchestrator, OrchestratorConfig, OrchestratorDeps
+from swarm.orchestrator import consolidator, vocab
 from swarm.orchestrator.models import SwarmState as S
 from swarm.orchestrator.registry import (DATA, load_entity_index, load_settings, load_sources, load_vendor_ids,
                                          p4_tokenizer)
@@ -93,6 +94,26 @@ async def test_demo_script_in_order_matches_plan_5_3_when_1b_is_a_consistency_ch
     assert d4[("transferlog-k", "L1")] == (93, 65)
     assert d4[("transferlog-k", "L2")] == (92, 64)
     assert d4[("transferlog-o", "L1")] == (85, 90)
+
+
+async def test_p2_and_p3_contradiction_rules_agree():
+    """#11 asks P2 and P3 to agree. P3's Challenge uses swarm.agents.vocab; the consolidator keeps its own copy (no
+    runtime import of another part's code), and this test keeps the two identical."""
+    from swarm.agents.vocab import OPPOSING, find_contradictions as p3_rule
+    assert {(a, b) for a, _, b in OPPOSING} == set(vocab.OPPOSING_PREDICATES.items())
+    assert all(answer == "true" for _, answer, _ in OPPOSING)
+    orch, _, _ = wire()
+    findings = orch.get(await drive(orch, DEMOS["S1"]))["insight"]["findings"]
+
+    def c(cid, subject, predicate, value, polarity="supports"):
+        return {"claim_id": cid, "agent_id": "a", "capability": "c", "statement": "s", "subject": subject,
+                "predicate": predicate, "value": value, "polarity": polarity}
+    mixed = [c("1", "V-07", "exposure_path", "FD-3"), c("2", "V-07", "exposure_path", "FD-3", "refutes"),
+             c("3", "V-07", "breach_notice_compliant", None), c("4", "V-07", "breach_notice_compliant", "no"),
+             c("5", "V-19", "attests_encryption_in_transit", "Yes"), c("6", "V-19", "unencrypted_transfer", "dob"),
+             c("7", "V-07", "attests_encryption_in_transit", "no"), c("8", "V-07", "unencrypted_transfer", "dob")]
+    for claims in (findings, mixed):
+        assert consolidator.find_contradictions(claims) == p3_rule(claims)
 
 
 @pytest.mark.parametrize("demo", ["S1", "S3", "S4"])
