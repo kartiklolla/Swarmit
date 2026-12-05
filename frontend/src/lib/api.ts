@@ -149,6 +149,20 @@ export const api = {
       method: "POST",
       body: JSON.stringify(requester ? { objective, requester } : { objective }),
     }),
+  review: (
+    id: string,
+    body: {
+      decision: "approve" | "reject" | "further"
+      by: string
+      note?: string
+      rejected_claims?: string[]
+      insight_hash?: string | null
+    },
+  ) =>
+    request<{ investigation_id: string; decision: string; child_id: string | null }>(
+      `/api/investigations/${id}/review`,
+      { method: "POST", body: JSON.stringify(body) },
+    ),
   answer: (requestId: string, decision: "approve" | "deny", by: string) =>
     request<{ request_id: string; decision: string }>(`/api/requests/${encodeURIComponent(requestId)}`, {
       method: "POST",

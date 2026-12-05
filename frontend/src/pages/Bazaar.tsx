@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { Link, useParams } from "react-router-dom"
+import { Link, useNavigate, useParams } from "react-router-dom"
 import { AnimatePresence, LayoutGroup, animate, motion, useMotionValue } from "motion/react"
 import { ArrowRightIcon } from "lucide-react"
 import { AgentCard } from "@/components/board/AgentCard"
@@ -43,6 +43,7 @@ function useOffline() {
 
 export default function Bazaar() {
   const { id } = useParams<{ id: string }>()
+  const navigate = useNavigate()
   const [reviewer, setReviewer] = useState("reviewer.raj")
   const [collapsed, setCollapsed] = useState(false)
   const [focused, setFocused] = useState<string | null>(null)
@@ -154,6 +155,17 @@ export default function Bazaar() {
 
   const state = live.investigation?.state ?? null
   const noInvestigation = !id
+  const reportReady =
+    state === "IN_REVIEW" || (state === "DISSOLVED" && Boolean(live.investigation?.insight))
+
+  useEffect(() => {
+    if (!id || state !== "IN_REVIEW") return
+    const key = `report-seen-${id}`
+    if (sessionStorage.getItem(key)) return
+    sessionStorage.setItem(key, "1")
+    const t = window.setTimeout(() => navigate(`/report/${id}`), 1500)
+    return () => window.clearTimeout(t)
+  }, [id, state, navigate])
 
   return (
     <div className="dark flex h-dvh flex-col bg-background text-foreground">
@@ -166,16 +178,21 @@ export default function Bazaar() {
       />
 
       <AnimatePresence>
-        {state === "IN_REVIEW" && (
+        {reportReady && (
           <motion.div
             initial={{ height: 0, opacity: 0 }}
             animate={{ height: "auto", opacity: 1 }}
             exit={{ height: 0, opacity: 0 }}
             className="shrink-0 overflow-hidden border-b border-brand/30 bg-brand/10"
           >
-            <p className="px-5 py-2 text-[0.8125rem] font-medium text-brand">
-              Insight ready for review
-            </p>
+            <button
+              type="button"
+              onClick={() => navigate(`/report/${id}`)}
+              className="flex w-full items-center gap-2 px-5 py-2 text-left text-[0.8125rem] font-medium text-brand transition-colors hover:bg-brand/10"
+            >
+              {state === "IN_REVIEW" ? "Insight ready for review" : "View report"}
+              <span className="text-brand/80">· Open report →</span>
+            </button>
           </motion.div>
         )}
       </AnimatePresence>

@@ -128,3 +128,35 @@ export const LEVEL_COST: Record<string, number> = { L1: 1, L2: 2, L3: 5 }
 export const capabilityPurpose = (capability: string) => CAPABILITY_PURPOSE[capability] ?? ""
 export const agentStrength = (id: string) => AGENT_STRENGTH[id] ?? ""
 export const agentLimit = (id: string) => AGENT_LIMIT[id] ?? ""
+
+/** consumes/produces from data/registry/capabilities.yaml; fallback for runtime nodes missing from plan.nodes. */
+export const CAPABILITY_IO: Record<string, { consumes: string[]; produces: string[] }> = {
+  "risk.taxonomy.classify": {
+    consumes: ["entity_set", "objective_spec"], produces: ["taxonomy_class"],
+  },
+  "kg.dependencies": { consumes: ["entity_set"], produces: ["dependency_graph"] },
+  "evidence.contract.review": {
+    consumes: ["entity_set"], produces: ["contract_findings", "vendor_ref"],
+  },
+  "evidence.transfers.scan": {
+    consumes: ["entity_set", "time_window"], produces: ["transfer_findings"],
+  },
+  "evidence.assessment.read": { consumes: ["entity_set"], produces: ["assessment_findings"] },
+  "third_party.fourth_party.assess": { consumes: ["vendor_ref"], produces: ["assessment_findings"] },
+  "exposure.count": {
+    consumes: ["entity_set", "dependency_graph"], produces: ["exposure_count"],
+  },
+  "policy.check": {
+    consumes: ["contract_findings", "assessment_findings", "transfer_findings", "taxonomy_class"],
+    produces: ["policy_findings"],
+  },
+  "risk.analyze": {
+    consumes: ["dependency_graph", "contract_findings", "transfer_findings", "assessment_findings"],
+    produces: ["hypotheses"],
+  },
+  "regulatory.notification.assess": { consumes: ["hypotheses"], produces: ["notification_view"] },
+  "evidence.challenge": { consumes: ["claims"], produces: ["verdicts"] },
+}
+
+export const capabilityIO = (capability: string) =>
+  CAPABILITY_IO[capability] ?? { consumes: [], produces: [] }
