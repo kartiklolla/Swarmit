@@ -18,33 +18,33 @@ def test_every_listing_gets_a_candidate(market):
     assert len(rec.candidates) == 6
     assert rec.chosen == ("TransferLog-K", "L1")
     assert [c.agent_id for c in rec.candidates if c.rejected_because is None] == ["TransferLog-K", "TransferLog-O"]
-    assert "level: start level is L1" in _reason(rec, "TransferLog-K", "L2")
+    assert _reason(rec, "TransferLog-K", "L2") == "Starts at L1; L2 needs an approved upgrade."
 
 
 def test_type_mismatch(mk):
     bad = mk.card("Blind", "evidence.transfers.scan", ["entity_set"], ["other"])
     reg = Registry(mk.caps, [bad])
     reason = _reason(MarketplaceService(reg).select("evidence.transfers.scan", {}), "Blind")
-    assert "type: card does not consume time_window" in reason
-    assert "type: card does not produce transfer_findings" in reason
+    assert "Does not accept time_window as input." in reason
+    assert "Does not produce transfer_findings." in reason
 
 
 def test_output_type_from_ctx(market):
     rec = market.select("evidence.contract.review", {"output_type": "risk_insight"})
     assert rec.chosen is None
-    assert "type: card does not produce risk_insight" in _reason(rec, "ContractReader")
+    assert "Does not produce risk_insight." in _reason(rec, "ContractReader")
 
 
 def test_permission_missing(market):
     rec = market.select("evidence.contract.review", {"required_permissions": ["read:contracts_admin"]})
-    assert "permission: card lacks read:contracts_admin" in _reason(rec, "ContractReader")
+    assert "Lacks permission read:contracts_admin." in _reason(rec, "ContractReader")
 
 
 def test_data_class_and_capability_gap(market):
     rec = market.select("regulatory.notification.assess", {})
     assert rec.chosen is None and rec.rule.startswith("capability gap")
-    assert ("data_class: needs restricted-privileged, outside swarm grants (public, internal)"
-            in _reason(rec, "LegalCounsel"))
+    assert (_reason(rec, "LegalCounsel")
+            == "Needs restricted-privileged data; swarms are granted only public, internal.")
     ok = market.select("regulatory.notification.assess", {"data_clearance": "restricted-privileged"})
     assert ok.chosen == ("LegalCounsel", "L1")
     # classes are ordered; restricted-pii sits below restricted-privileged and does not cover it
@@ -54,13 +54,13 @@ def test_data_class_and_capability_gap(market):
 def test_domain(market):
     rec = market.select("evidence.assessment.read", {"domain": "third_party_risk"})
     assert rec.chosen == ("AssessmentReader", "L1")  # CardVendorAnalyst has a higher score but wrong domain
-    assert "domain: third_party_risk not in card_vendors" in _reason(rec, "CardVendorAnalyst")
+    assert _reason(rec, "CardVendorAnalyst") == "Covers card_vendors only, not third_party_risk."
 
 
 def test_health(market, registry):
     rec = market.select("policy.check", {})
     assert rec.chosen == ("Policy", "L1")
-    assert "health: down, not up" in _reason(rec, "PolicyWatch")
+    assert _reason(rec, "PolicyWatch") == "Health is down."
     registry.set_health("Policy", "degraded")
     assert market.rank("policy.check", {}).chosen is None
 
@@ -69,13 +69,13 @@ def test_quarantine(market):
     market.quarantine("QuickCount", "manual hold")
     rec = market.select("exposure.count", {})
     assert rec.chosen == ("ExposureCalc", "L1")
-    assert "quarantine: manual hold" in _reason(rec, "QuickCount")
+    assert _reason(rec, "QuickCount") == "Quarantined (manual hold)."
 
 
 def test_budget(market):
     rec = market.select("evidence.contract.review", {"budget": {"cost": 0}})
     assert rec.chosen is None
-    assert "budget: level cost 1 exceeds remaining budget 0" in _reason(rec, "ContractReader")
+    assert "Costs 1, more than the 0 left in the budget." in _reason(rec, "ContractReader")
     assert market.rank("evidence.contract.review", {"budget": 1}).chosen == ("ContractReader", "L1")
 
 
@@ -84,20 +84,20 @@ def test_maker_checker(mk):
                              mk.card("Challenge-B", "evidence.challenge", ["claims"], ["verdicts"])])
     rec = MarketplaceService(reg).select("evidence.challenge", {"producer_agents": ["Challenge"]})
     assert rec.chosen == ("Challenge-B", "L1")
-    assert "maker_checker" in _reason(rec, "Challenge")
+    assert _reason(rec, "Challenge") == "Made claims this check would review (maker-checker)."
 
 
 def test_vendor_cap(market):
     ctx = {"vendor_cap": 1, "vendor_counts": {"KestrelSoft": 1}}
     rec = market.select("evidence.transfers.scan", ctx)
     assert rec.chosen == ("TransferLog-O", "L1")
-    assert "vendor_cap: KestrelSoft already supplies 1 of 1" in _reason(rec, "TransferLog-K")
+    assert _reason(rec, "TransferLog-K") == "KestrelSoft already supplies 1 of the 1 agents allowed per vendor."
 
 
 def test_minimum_level(market):
     rec = market.select("evidence.contract.review", {"minimum_level": "L2"})
     assert rec.chosen == ("ContractReader", "L2")
-    assert "level: below minimum level L2" in _reason(rec, "ContractReader", "L1")
+    assert _reason(rec, "ContractReader", "L1") == "Below the minimum level L2."
     assert market.rank("exposure.count", {"minimum_level": "L2"}).chosen == ("ExposureCalc", "L2")
 
 

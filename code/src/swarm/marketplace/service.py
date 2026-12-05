@@ -4,28 +4,32 @@ All decisions are deterministic functions of the registry, the score book and th
 decision writes P1 events to the audit ledger: to ``ctx["investigation_id"]`` / the envelope's investigation
 when known, else to the ``"marketplace"`` chain (quarantine and reinstatement are marketplace-wide).
 
-Calling rules for the orchestrator (P2), which uses only the frozen Protocol:
+Integration with the orchestrator (P2), which uses only the frozen Protocol (GitHub issue #5):
 
-1. Call ``on_failure`` whenever ``needs_recovery(grade, gateway_violations)`` is true. That includes a grade
-   whose q passes but which records a fabricated citation (``Grade.reasons`` entries starting with
-   ``"G: fabricated_citation["``): ``on_failure`` turns those into trust strikes itself.
-2. Start every recovery history with a context entry ``{"ctx": <the select ctx>, "capability": <cap>}``,
-   also on the first failure, so swaps and upgrades keep the node's minimum level, budget, domain,
-   maker-checker and vendor rules, and events land in the investigation's audit chain. If it is missing,
-   the ctx of the last ``select`` that chose that agent for that capability is used, and the
-   ``recovery_decided`` event says so (``ctx_source``).
+- ``select`` accepts P2's ctx keys (``min_level``, ``budget_left``, ``producers``, ``domain``,
+  ``exclude_agents``, ``investigation_id``); see ``swarm.marketplace.selection``.
+- ``grade`` returns a ``MarketplaceGrade``: a ``Grade`` whose ``violations`` lists fabricated citations, so
+  P2's pass rule (no violations, q >= 0.7, f >= 1) sends them to ``on_failure`` as trust strikes.
+- ``on_failure`` reads P2's history (``event`` entries, current attempt included); see
+  ``swarm.marketplace.recovery``. Strikes and quarantine happen inside it; P2 never calls ``quarantine``.
+  The selection ctx for a swap or upgrade is the one ``select`` last used for that agent and capability,
+  unless the history carries a ``{"ctx": ...}`` entry.
+- ``settle`` takes P2's per-attempt outcomes, once per investigation (repeating the identical call is a
+  no-op).
+- ``card(agent_id)`` looks up an ``AgentCard`` (pass ``cards=market.card`` to P2's dependencies).
 """
 from __future__ import annotations
 
 import threading
 from collections.abc import Mapping
 
-from swarm.contracts import (AgentResult, Audit, Capability, DecisionRecord, Grade, Listing, RecoveryAction,
+from swarm.contracts import (AgentCard, AgentResult, Audit, Capability, DecisionRecord, Grade, Listing, RecoveryAction,
                              TaskEnvelope, Violation, canonical_json, sha256_hex)
 
 from .audit import P1_EVENT_TYPES, AuditLedger
-from .grading import GradeDetail, Grader, grade_fabrications
-from .recovery import as_listing, attempts, check_history, decide, failure_trigger, history_value
+from .grading import GradeDetail, Grader, MarketplaceGrade, grade_violations
+from .recovery import (as_listing, attempts, check_history, decide, failure_trigger, history_value,
+                       normalize_history)
 from .registry import Registry
 from .scoring import STRIKE_FACTORS, ScoreBook
 from .selection import eligibility_reasons, rank
@@ -54,6 +58,7 @@ class MarketplaceService:
         self._discarded: set[str] = set()           # attempt ids whose result a strike discarded
         self._settled: set[str] = set()             # attempt ids whose competence update is applied
         self._select_ctx: dict[tuple[str, str], dict] = {}  # (agent_id, capability) -> ctx that picked it
+        self._settled_investigations: dict[str, str] = {}   # investigation_id -> hash of its outcomes
         self.last_recovery_details: dict = {}        # upgrade-card details of the latest on_failure
 
     # ── helpers ─────────────────────────────────────────────────────────────
@@ -62,6 +67,10 @@ class MarketplaceService:
         if type not in P1_EVENT_TYPES:
             raise ValueError(f"P1 may not emit {type}")
         return self.audit.emit(investigation_id or MARKETPLACE_CHAIN, type, self.actor, payload)
+
+    def card(self, agent_id: str) -> AgentCard:
+        """The agent's card (issue #5, item 7); raises KeyError for an unknown agent."""
+        return self.registry.card(agent_id)
 
     def capabilities(self) -> list[Capability]:
         """The capability catalogue, sorted by id."""
@@ -138,13 +147,13 @@ class MarketplaceService:
 
     def grade(self, env: TaskEnvelope, res: AgentResult | None, served: list[dict], *,
               latency_ms: float | None = None, aborted: bool | None = None,
-              scope_size: int | None = None) -> Grade:
+              scope_size: int | None = None) -> MarketplaceGrade:
         """Grade one attempt against the evidence served to it; emits ``result_graded``.
 
         ``served`` shape is documented in ``swarm.marketplace.grading``. Keyword overrides are for callers
         that know latency, abort or scope size from elsewhere. ``res=None`` grades an attempt that returned
-        nothing (e.g. gateway-aborted). Fabricated citations found here are available from
-        ``citation_violations(attempt_id, agent_id)``.
+        nothing (e.g. gateway-aborted). Fabricated citations are in the returned ``grade.violations`` (with
+        ``agent_id=""``; ``on_failure`` attributes them) and in ``citation_violations(attempt_id, agent_id)``.
         """
         detail = self.grader.grade(env, res, served, latency_ms=latency_ms, aborted=aborted,
                                    scope_size=scope_size)
@@ -233,10 +242,10 @@ class MarketplaceService:
 
     @staticmethod
     def needs_recovery(grade: Grade | None, violations: list[Violation] = ()) -> bool:
-        """True when ``on_failure`` must be called: no result, a violation, a fabricated citation recorded in
-        the grade, q below 0.7, or slow (f < 1)."""
+        """True when ``on_failure`` must be called (P2's pass rule): no result, a violation (including the
+        grade's own ``violations``), q below 0.7, or slow (f < 1)."""
         try:
-            failure_trigger(grade, list(violations) + _fabrication_violations(grade, "?"))
+            failure_trigger(grade, list(violations) + grade_violations(grade))
         except ValueError:
             return False
         return True
@@ -245,18 +254,19 @@ class MarketplaceService:
                    *, capability: str | None = None, ctx: Mapping | None = None) -> RecoveryAction:
         """Decide the next step for a failed attempt (PLAN §6.3); emits ``recovery_decided``.
 
-        ``grade=None`` means a real crash or hang (no result). ``violations`` are the gateway's; fabricated
-        citations recorded in ``grade`` are added as ``fabricated_citation`` violations of ``listing``'s
-        agent. Trust strikes are applied here, once per (attempt, kind). ``history`` is the shape documented in
-        ``swarm.marketplace.recovery`` (a context entry, then prior steps on this node, excluding this
-        attempt). The capability and selection ctx come from the keyword args, else the history, else the
-        last ``select`` that chose this agent; the capability falls back to the agent's only one.
+        ``grade=None`` means a real crash or hang (no result). ``violations`` are the gateway's (P2 may have
+        merged ``grade.violations`` in already); the grade's own ``violations`` are added if missing, and any
+        violation with an empty ``agent_id`` is attributed to ``listing``'s agent. Trust strikes and
+        quarantine are applied here, once per (attempt, kind). ``history`` is P2's shape or the internal one
+        (see ``swarm.marketplace.recovery``). The capability and selection ctx come from the keyword args,
+        else the history, else the last ``select`` that chose this agent; the capability falls back to the
+        agent's only one.
 
         All input is validated before any state changes: on a ValueError/TypeError (unknown listing or
         capability, malformed history, or an attempt that did not fail) no strike is applied.
         """
         listing = as_listing(listing)
-        history = list(history or [])
+        history = normalize_history(list(history or []), listing)
         check_history(history)
         self.registry.level_spec(listing)  # KeyError for an unknown agent or level
         capability = capability or history_value(history, "capability")
@@ -279,10 +289,9 @@ class MarketplaceService:
         ctx = dict(ctx)
         inv = ctx.get("investigation_id") or history_value(history, "investigation_id")
         given = {(v.attempt_id, v.kind) for v in violations}
-        all_violations = list(violations) + [v for v in _fabrication_violations(grade, listing[0])
-                                             if (v.attempt_id, v.kind) not in given]
-        failure_trigger(grade, all_violations)  # ValueError if the attempt did not fail
-        violations = all_violations
+        merged = list(violations) + [v for v in grade_violations(grade) if (v.attempt_id, v.kind) not in given]
+        violations = [v if v.agent_id else v.model_copy(update={"agent_id": listing[0]}) for v in merged]
+        failure_trigger(grade, violations)  # ValueError if the attempt did not fail
 
         with self._lock:
             self.record_violations(violations, inv)
@@ -318,29 +327,37 @@ class MarketplaceService:
     def settle(self, investigation_id: str, outcomes: list) -> list[dict]:
         """Apply deferred competence updates at dissolution; returns score-change records.
 
-        ``outcomes`` is a list of dicts of three kinds (``kind`` may be omitted and is then inferred):
+        P2's outcome shape (issue #5, item 6), one per attempt, failed ones included::
 
-        - ``{"kind": "attempt", "attempt_id": str, "listing": [agent_id, level], "capability": str,
-          "grade": Grade | dict (optional if this service graded the attempt),
-          "claims": [{"claim_id": str, "derived_from": [claim_id], "valid": bool}] (optional, likewise),
-          "discarded": bool (optional)}`` — one per graded attempt.
-        - ``{"kind": "challenge", "refuted_claims": [claim_id]}`` — Challenge verdicts.
-        - ``{"kind": "review", "rejected_claims": [claim_id]}`` — the reviewer's rejections.
+            {"task_id", "attempt_id", "listing": [agent, level], "capability", "passed": bool, "r": float,
+             "grade": dict | None, "violations": [kind, ...], "coverage": {...}, "claim_ids": [...],
+             "review": "approve" | "reject" | "further" | "halted", "challenge": {claim_id: verdict},
+             "blamed": bool, "superseded": bool}
 
-        Settled r: 0 if the result was discarded by a trust strike; otherwise S × G' × C × f where G' counts a
-        claim as grounded only if its citations were valid and Challenge did not refute it. For each rejected
-        claim, the first wrong node of its ``derived_from`` chain (the root-most refuted/rejected/ungrounded
-        ancestor, else the claim itself) gets r = 0.
+        Settled r for one attempt:
+        - ``superseded`` (a re-run replaced the answer): skipped, no score change;
+        - ``grade`` None (crash or timeout): 0;
+        - any ``violations``, or a strike ``on_failure`` applied: 0 (the result was discarded);
+        - ``blamed`` (P2 found it to be the first wrong node of a rejected claim): 0;
+        - otherwise S × G' × C × f, where G' counts a claim as grounded only if its citations were valid
+          and Challenge did not mark it ``refuted``.
+
+        Older internal shapes are still accepted: an attempt row may omit ``grade`` (this service's own grade
+        is used) and give ``claims: [{"claim_id", "derived_from", "valid"}]`` or ``discarded``; separate
+        ``{"kind": "challenge", "refuted_claims": [...]}`` and ``{"kind": "review", "rejected_claims": [...]}``
+        entries make P1 compute the first wrong node itself (the root-most refuted/rejected/ungrounded
+        ancestor in the ``derived_from`` chain).
 
         Claim references (in ``refuted_claims``, ``rejected_claims`` and ``derived_from``) are either
         ``"attempt_id:claim_id"`` or a plain ``claim_id``. Retries and swaps often re-emit the same claim ids, so
         a plain id means the latest attempt in ``outcomes`` that has it (the result that reached the blackboard).
 
-        Each attempt's update ``R <- R + 0.3 (r - R)`` is applied exactly once, even across repeated ``settle``
-        calls (an already-settled attempt is skipped). Settle once per investigation, at dissolution, with every
-        attempt and verdict. Raises ValueError, before changing anything, for a verdict naming a claim that no
-        attempt in ``outcomes`` has, or one that would change an attempt already settled. Emits
-        ``score_changed`` per update.
+        Each attempt's update ``R <- R + 0.3 (r - R)`` is applied exactly once. Settle once per investigation, at
+        dissolution: repeating the identical call returns ``[]``; a different second call for the same
+        investigation raises ValueError (a late verdict must not be silently dropped). Also raises, before
+        changing anything, for a verdict naming a claim no attempt in ``outcomes`` has. Each returned record
+        has ``listing``, ``capability``, ``before`` and ``after`` (scores), plus R and trust details, and is
+        emitted as ``score_changed``.
         """
         attempt_rows, refuted, rejected = [], set(), set()
         for o in outcomes:
@@ -356,7 +373,14 @@ class MarketplaceService:
             else:
                 raise ValueError(f"unrecognised settlement outcome {o!r}")
 
+        fingerprint = sha256_hex(canonical_json(outcomes))
         with self._lock:
+            done = self._settled_investigations.get(investigation_id)
+            if done is not None:
+                if done == fingerprint:
+                    return []
+                raise ValueError(f"investigation {investigation_id} was already settled with different outcomes; "
+                                 f"settle each investigation once, with all attempts and verdicts")
             rows = [self._settlement_row(o) for o in attempt_rows]
             # claims are keyed "attempt_id:claim_id"; a plain id resolves to the latest attempt that has it
             owner = {f"{row['attempt_id']}:{cid}": row["attempt_id"] for row in rows for cid in row["claims"]}
@@ -390,20 +414,26 @@ class MarketplaceService:
                 aid = row["attempt_id"]
                 if aid in self._settled:
                     continue
-                g: Grade = row["grade"]
+                if row["superseded"]:
+                    self._settled.add(aid)
+                    continue
+                g: Grade | None = row["grade"]
                 claims = row["claims"]
-                if claims:
-                    G = round(sum(1 for c, ok in claims.items() if ok and f"{aid}:{c}" not in refuted_k)
-                              / len(claims), 6)
-                else:
-                    G = g.G
-                r = round(g.S * G * g.C * g.f, 6)
                 why = []
-                if G < g.G:
-                    why.append("challenge refuted claims")
-                if aid in blamed:
+                if g is None:
                     r = 0.0
-                    why.append(f"first wrong node for rejected claim(s) {', '.join(blamed[aid])}")
+                    why.append("no result (crash or timeout)")
+                else:
+                    refuted_here = {c for c in claims
+                                    if f"{aid}:{c}" in refuted_k or row["challenge"].get(c) == "refuted"}
+                    G = round(sum(1 for c, ok in claims.items() if ok and c not in refuted_here) / len(claims), 6) \
+                        if claims else g.G
+                    r = round(g.S * G * g.C * g.f, 6)
+                    if G < g.G:
+                        why.append("challenge refuted claims")
+                if aid in blamed or row["blamed"]:
+                    r = 0.0
+                    why.append("first wrong node for a rejected claim")
                 if row["discarded"]:
                     r = 0.0
                     why.append("result discarded by trust strike")
@@ -411,32 +441,36 @@ class MarketplaceService:
                 score_before = self.book.score(listing, cap)
                 r_before, r_after = self.book.apply_grade(listing, cap, r)
                 self._settled.add(aid)
-                rec = {"kind": "competence", "attempt_id": aid, "agent_id": listing[0], "level": listing[1],
-                       "capability": cap, "r": r, "R_before": r_before, "R_after": r_after,
+                score_after = self.book.score(listing, cap)
+                rec = {"kind": "competence", "listing": list(listing), "capability": cap,
+                       "before": score_before, "after": score_after, "attempt_id": aid, "agent_id": listing[0],
+                       "level": listing[1], "r": r, "R_before": r_before, "R_after": r_after,
                        "trust": self.book.trust(listing[0]), "score_before": score_before,
-                       "score_after": self.book.score(listing, cap), "reasons": why}
+                       "score_after": score_after, "reasons": why}
                 changes.append(rec)
                 self._emit(investigation_id, "score_changed", rec)
+            self._settled_investigations[investigation_id] = fingerprint
             return changes
 
     def _settlement_row(self, o: Mapping) -> dict:
         aid = o["attempt_id"]
         known = self._graded.get(aid)
         detail: GradeDetail | None = known["detail"] if known else None
-        g = o.get("grade")
-        if g is None:
-            if detail is None:
-                raise ValueError(f"attempt {aid}: no grade given and none recorded")
+        if "grade" in o and o["grade"] is None:
+            g = None                                   # P2: the attempt crashed or timed out
+        elif o.get("grade") is not None:
+            g = o["grade"] if isinstance(o["grade"], Grade) else Grade.model_validate(o["grade"])
+        elif detail is not None:
             g = detail.grade
-        elif not isinstance(g, Grade):
-            g = Grade.model_validate(g)
+        else:
+            raise ValueError(f"attempt {aid}: no grade given and none recorded")
         if "claims" in o:
             claims = {c["claim_id"]: bool(c.get("valid", True)) for c in o["claims"]}
             parents = {c["claim_id"]: list(c.get("derived_from") or []) for c in o["claims"]}
         elif detail is not None:
             claims, parents = dict(detail.claim_valid), dict(detail.claim_parents)
         else:
-            claims, parents = {}, {}
+            claims, parents = {c: True for c in o.get("claim_ids") or []}, {}
         capability = o.get("capability") or (known["capability"] if known else None)
         if capability is None:
             raise ValueError(f"attempt {aid}: capability unknown")
@@ -446,16 +480,9 @@ class MarketplaceService:
             raise ValueError(f"attempt {aid}: {listing[0]} {listing[1]} is not a listing for {capability} "
                              f"({problem})")
         return {"attempt_id": aid, "listing": listing, "capability": capability, "grade": g,
-                "claims": claims, "parents": parents,
-                "discarded": bool(o.get("discarded")) or aid in self._discarded}
-
-
-def _fabrication_violations(grade: Grade | None, agent_id: str) -> list[Violation]:
-    """``fabricated_citation`` violations recorded in a grade's reasons, attributed to ``agent_id``."""
-    if grade is None:
-        return []
-    return [Violation(kind="fabricated_citation", agent_id=agent_id, attempt_id=aid, detail=detail)
-            for aid, detail in grade_fabrications(grade)]
+                "claims": claims, "parents": parents, "challenge": dict(o.get("challenge") or {}),
+                "blamed": bool(o.get("blamed")), "superseded": bool(o.get("superseded")),
+                "discarded": bool(o.get("discarded")) or bool(o.get("violations")) or aid in self._discarded}
 
 
 def first_wrong_node(claim_id: str, parents: Mapping[str, list[str]], wrong: set[str]) -> str:

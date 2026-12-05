@@ -1,6 +1,17 @@
 """Recovery ladder (PLAN §6.3). Pure decision logic; the service applies strikes and emits events.
 
-Recovery history shape: the prior steps **on this node**, oldest first, **excluding** the attempt that just
+The orchestrator's (P2's) history shape is the primary one (issue #5, item 4): its list for one task, with
+the current failed attempt **already appended**::
+
+    {"listing": (agent_id, level), "grade": Grade | None, "violations": [Violation],
+     "event": "attempt" | "crash" | "upgrade_declined" | "upgrade_approved",
+     "attempt_id": str, "target": (agent_id, level)}          # target only on upgrade_* entries
+
+``normalize_history`` converts it to the internal shape below, dropping the current attempt (the last
+attempt/crash entry), so both shapes behave the same. After an ``upgrade_declined`` entry the answer is a
+swap, and a declined upgrade is never offered again.
+
+Internal history shape: the prior steps **on this node**, oldest first, **excluding** the attempt that just
 failed (that one is passed as ``listing``/``grade``/``violations``). Three entry kinds:
 
 - context: ``{"ctx": dict, "capability": str}`` (either key may be alone). The node's selection ctx (the
@@ -56,6 +67,47 @@ class RecoveryDecision:
 def as_listing(value) -> Listing:
     agent_id, level = value
     return (agent_id, level)
+
+
+P2_EVENTS = ("attempt", "crash", "upgrade_declined", "upgrade_approved")
+
+
+def normalize_history(history: list, listing: Listing) -> list:
+    """Convert P2-shaped entries (with an ``event`` key) to the internal shape; others pass through.
+
+    The current failed attempt is the last ``attempt``/``crash`` entry for ``listing``; P2 appends it before
+    calling, so it is dropped here (it is the ``listing``/``grade`` arguments).
+    """
+    if not any(isinstance(h, Mapping) and "event" in h for h in history):
+        return list(history)
+    current = None
+    for i in range(len(history) - 1, -1, -1):
+        h = history[i]
+        if isinstance(h, Mapping) and h.get("event") in ("attempt", "crash"):
+            if as_listing(h["listing"]) == as_listing(listing):
+                current = i
+            break
+    out = []
+    for i, h in enumerate(history):
+        if i == current:
+            continue
+        if not (isinstance(h, Mapping) and "event" in h):
+            out.append(h)
+            continue
+        event = h["event"]
+        if event not in P2_EVENTS:
+            raise TypeError(f"history[{i}] has unknown event {event!r}")
+        if event in ("attempt", "crash"):
+            grade = h.get("grade")
+            outcome = "crash" if event == "crash" else ("strike" if h.get("violations") else "attempt")
+            out.append({"listing": as_listing(h["listing"]), "r": grade.r if grade is not None else None,
+                        "outcome": outcome, "attempt_id": h.get("attempt_id")})
+        else:
+            if "target" not in h:
+                raise TypeError(f"history[{i}] ({event}) has no target")
+            out.append({"upgrade": as_listing(h["target"]),
+                        "decision": "approved" if event == "upgrade_approved" else "declined"})
+    return out
 
 
 def check_history(history: list) -> None:
@@ -122,6 +174,7 @@ def decide(listing: Listing, grade: Grade | None, violations: list[Violation], h
     returns the best eligible start-level listing among agents not in ``exclude``, or None.
     """
     listing = as_listing(listing)
+    history = normalize_history(history, listing)
     check_history(history)
     trigger = failure_trigger(grade, violations)
     prior = attempts(history)
@@ -165,9 +218,12 @@ def decide(listing: Listing, grade: Grade | None, violations: list[Violation], h
         return do_swap(f"upgrade to {listing[1]} did not improve the grade ({lower['r']} -> {grade.r})")
 
     target = next_level(listing)
+    declined = {as_listing(h["upgrade"]) for h in steps if h.get("decision") in DECLINED}
+    if target in declined:
+        return do_swap(f"upgrade of {listing[0]} to {target[1]} was already declined")
     if target is None:
         return do_swap(f"{trigger} failure and no eligible higher level for {listing[0]}")
-    checks = [r for r in grade.reasons if not r.startswith("q:")] or [f"q {grade.q} < {PASS_Q}"]
+    checks = list(grade.reasons) or [f"Quality {grade.q:g} is below the {PASS_Q:g} pass mark."]
     details = {
         "from": list(listing), "to": list(target), "failed_checks": checks,
         "extra_cost": level_cost(target) - level_cost(listing),

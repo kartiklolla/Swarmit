@@ -118,7 +118,8 @@ def test_registry_dir_loads_p4_shapes(p4_dir):
     m = MarketplaceService(reg)
     assert m.select("evidence.transfers.scan", {}).chosen == ("transferlog-k", "L1")
     gap = m.select("regulatory.notification.assess", {})
-    assert gap.chosen is None and "never grantable" in gap.candidates[0].rejected_because
+    assert gap.candidates[0].rejected_because == "Needs restricted-privileged data, which is never granted to a swarm."
+    assert gap.chosen is None
 
 
 def test_unrecognised_registry_file_is_an_error(p4_dir):
@@ -175,7 +176,9 @@ def test_grading_reads_nested_gateway_snapshots(mk, p4_dir):
     g = m.grade(mk.envelope(sla_ms=2000), res, [_gateway_call([rec]), llm_call])
     assert g.G == 1 and m.citation_violations("a1", "contract-reader") == []
     # coverage: 1 of the 4 listed clause items is backed by a grounded claim
-    assert g.C == 0.25 and any("missing incident_notification" in r for r in g.reasons)
+    assert g.C == 0.25
+    assert ("Found 1 of 4 required items (missing: incident_notification, encryption, audit_rights)."
+            in g.reasons)
 
 
 def test_item_coverage_ignores_ungrounded_claims(mk):
@@ -220,7 +223,7 @@ def test_registry_domain_is_the_default_selection_domain(mk, p4_dir):
     rec = MarketplaceService(reg).rank("evidence.contract.review")  # no ctx["domain"]
     assert rec.chosen == ("contract-reader", "L1")  # higher-scored card_processing agent is out of domain
     [cv] = [c for c in rec.candidates if c.agent_id == "cardvendor-analyst"]
-    assert "domain: third_party_risk not in card_processing" in cv.rejected_because
+    assert "Covers card_processing only, not third_party_risk." in cv.rejected_because
 
 
 def test_aborted_attempt_without_result_asks_for_upgrade(mk, p4_dir):
@@ -229,6 +232,7 @@ def test_aborted_attempt_without_result_asks_for_upgrade(mk, p4_dir):
                       investigation_id="inv-x")
     aborting = {"tool": "transfers.search", "args": {}, "simulated_ms": 5722, "total_in_scope": 0, "snapshots": []}
     g = m.grade(env, None, [aborting])
-    assert (g.S, g.f, g.r) == (0, 0, 0) and g.reasons[0] == "S: no result returned"
+    assert (g.S, g.f, g.r) == (0, 0, 0)
+    assert g.reasons == ["No result returned.", "Aborted at 2×SLA (5722 ms > 5000 ms)."]
     a = m.on_failure(("transferlog-k", "L1"), g, [], [], ctx={"investigation_id": "inv-x"})
     assert (a.kind, a.target, a.needs_human) == ("upgrade", ("transferlog-k", "L2"), True)

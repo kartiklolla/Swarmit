@@ -100,12 +100,12 @@ def test_access_policy_drives_data_class_eligibility(mk):
              "escalation": {"restricted-pii": {"approver_role": "reviewer"}, "restricted-privileged": None}}
     rec = MarketplaceService(Registry.from_dict({**doc, "access": never})).rank("regulatory.notification.assess")
     assert rec.chosen is None
-    assert rec.candidates[0].rejected_because.endswith("and is never grantable")
+    assert rec.candidates[0].rejected_because == "Needs restricted-privileged data, which is never granted to a swarm."
     # an escalation path (human-approved request_access) makes the class usable
     escalatable = {**never, "escalation": {"restricted-privileged": {"approver_role": "counsel"}}}
     reg = Registry.from_dict({**doc, "access": escalatable})
     assert MarketplaceService(reg).rank("regulatory.notification.assess").chosen == ("LegalCounsel", "L1")
-    assert reg.data_class_problem("top-secret") == "unknown data class top-secret"
+    assert reg.data_class_problem("top-secret") == "Uses an unknown data class (top-secret)."
 
 
 @pytest.mark.parametrize("access", [{"classes": []}, {"classes": ["a", "a"]},

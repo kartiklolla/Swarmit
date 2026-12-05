@@ -152,10 +152,11 @@ def test_late_verdict_raises_and_changes_nothing(market, mk):
     row = {"attempt_id": "a1", "listing": ["ContractReader", "L1"]}
     market.settle("inv", [row])
     before = market.competence(("ContractReader", "L1"), CR)
-    with pytest.raises(ValueError, match="already-settled"):
+    assert market.settle("inv", [row]) == []  # the identical call again is a no-op
+    with pytest.raises(ValueError, match="already settled with different outcomes"):
         market.settle("inv", [row, {"kind": "review", "rejected_claims": ["c1"]}])
     with pytest.raises(ValueError, match="no attempt in outcomes has"):
-        market.settle("inv", [{"kind": "review", "rejected_claims": ["c1"]}])
+        market.settle("inv-2", [{"kind": "review", "rejected_claims": ["c1"]}])
     assert market.competence(("ContractReader", "L1"), CR) == before
 
 

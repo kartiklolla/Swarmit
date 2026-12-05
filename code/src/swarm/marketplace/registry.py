@@ -308,20 +308,21 @@ class Registry:
         return [self._seeds[k] for k in sorted(self._seeds)]
 
     def data_class_problem(self, needed: str, clearance: str | None = None) -> str | None:
-        """Why an agent needing ``needed`` data cannot be used, or None if it can.
+        """Why an agent needing ``needed`` data cannot be used (a short sentence), or None if it can.
 
         ``clearance`` is an optional per-task extra clearance (``ctx["data_clearance"]``): it also covers
         every class at or below it in ``access.classes``.
         """
         classes, grantable, esc = self._access["classes"], self._access["grantable"], self._access["escalation"]
         if needed not in classes:
-            return f"unknown data class {needed}"
+            return f"Uses an unknown data class ({needed})."
         if needed in grantable or esc.get(needed):
             return None
         if clearance in classes and classes.index(needed) <= classes.index(clearance):
             return None
-        never = " and is never grantable" if needed in esc else ""
-        return f"needs {needed}, outside swarm grants ({', '.join(grantable)}){never}"
+        if needed in esc:
+            return f"Needs {needed} data, which is never granted to a swarm."
+        return f"Needs {needed} data; swarms are granted only {', '.join(grantable)}."
 
     def health(self, agent_id: str) -> str:
         """Current health: the override from ``set_health`` if any, else the card's value."""

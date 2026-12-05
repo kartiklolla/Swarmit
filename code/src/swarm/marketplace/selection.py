@@ -1,25 +1,28 @@
 """Eligibility filters and deterministic ranking (PLAN §6.1, §6.2). Pure: no audit events here.
 
-Selection context (``ctx``) shape, every key optional::
+Selection context (``ctx``) shape, every key optional. The orchestrator's (P2's) names are accepted, and
+the older names in brackets still work::
 
     {
       "investigation_id": str,          # audit chain for P1 events; default "marketplace"
-      "minimum_level": "L1"|"L2"|"L3",  # from task criticality; default "L1"
+      "min_level": "L1"|"L2"|"L3",      # [minimum_level] from task criticality; default "L1"
+      "domain": str,                    # must be in card.domains (or "*"); default registry.domain
+      "budget_left": int,               # [budget: int | {"cost": int}] cost units left; level cost must fit
+      "producers": [str],               # [producer_agents] agents that made claims so far (maker-checker)
+      "exclude_agents": [str],          # already tried on this node
       "output_type": str,               # type the node must produce; must be in card.produces
       "required_permissions": [str],    # must all be in card.permissions
       "data_clearance": str,            # extra per-task clearance on top of the registry access policy
-      "domain": str,                    # must be in card.domains (or "*"); default registry.domain
-      "budget": {"cost": int} | int,    # remaining cost budget; the listing's level cost must fit
-      "producer_agents": [str],         # maker-checker: agents whose work this task checks
       "vendor_counts": {vendor: int},   # agents per vendor already in this swarm
       "vendor_cap": int,                # max agents per vendor per swarm
-      "exclude_agents": [str],          # already tried on this node (used by the recovery ladder)
     }
 
-Every listing of the capability gets a ``Candidate``. A rejected candidate's ``rejected_because`` is a
-``"; "``-joined list of ``"<code>: <explanation>"`` entries, codes being ``type``, ``permission``,
-``data_class``, ``domain``, ``health``, ``quarantine``, ``budget``, ``maker_checker``, ``vendor_cap``,
-``excluded`` and ``level``.
+Maker-checker applies only to a capability that checks other agents' claims (one that consumes the
+``claims`` type, i.e. ``evidence.challenge``): it rejects every agent in ``producers``. Other capabilities
+ignore ``producers``, so a re-run of a task never excludes its own agent.
+
+Every listing of the capability gets a ``Candidate``. A rejected candidate's ``rejected_because`` is one or
+more short sentences ("Why not X?"), shown verbatim in the audit trail and the report.
 """
 from __future__ import annotations
 
@@ -33,8 +36,11 @@ from .scoring import ScoreBook
 RANK_RULE = "lowest level >= {min}; rank by round(100*T*R) desc, then level cost asc, then agent_id asc"
 
 
+CHECKED_TYPE = "claims"  # a capability consuming other agents' claims is a checker (maker-checker applies)
+
+
 def minimum_level(ctx: Mapping) -> Level:
-    level = ctx.get("minimum_level") or "L1"
+    level = ctx.get("min_level") or ctx.get("minimum_level") or "L1"
     level_rank(level)
     return level
 
@@ -46,7 +52,7 @@ def start_level(card: AgentCard, min_level: Level) -> Level | None:
 
 
 def _budget(ctx: Mapping) -> int | None:
-    b = ctx.get("budget")
+    b = ctx.get("budget_left", ctx.get("budget"))
     if b is None:
         return None
     if isinstance(b, Mapping):
@@ -54,9 +60,13 @@ def _budget(ctx: Mapping) -> int | None:
     return int(b)
 
 
+def _names(values) -> str:
+    return ", ".join(values)
+
+
 def eligibility_reasons(registry: Registry, book: ScoreBook, cap: Capability, listing: Listing,
                         ctx: Mapping) -> list[str]:
-    """All eligibility failures for one listing, in PLAN §6.1 order. Empty means eligible."""
+    """All eligibility failures for one listing as short sentences, in PLAN §6.1 order. Empty = eligible."""
     agent_id, level = listing
     card = registry.card(agent_id)
     spec = card.levels[level]
@@ -68,43 +78,44 @@ def eligibility_reasons(registry: Registry, book: ScoreBook, cap: Capability, li
     if out_type and out_type not in card.produces and out_type not in missing_out:
         missing_out.append(out_type)
     if missing_in:
-        reasons.append(f"type: card does not consume {', '.join(missing_in)}")
+        reasons.append(f"Does not accept {_names(missing_in)} as input.")
     if missing_out:
-        reasons.append(f"type: card does not produce {', '.join(missing_out)}")
+        reasons.append(f"Does not produce {_names(missing_out)}.")
 
     missing_perm = sorted(set(ctx.get("required_permissions") or []) - set(card.permissions))
     if missing_perm:
-        reasons.append(f"permission: card lacks {', '.join(missing_perm)}")
+        reasons.append(f"Lacks permission {_names(missing_perm)}.")
     problem = registry.data_class_problem(card.data_classification_max, ctx.get("data_clearance"))
     if problem:
-        reasons.append(f"data_class: {problem}")
+        reasons.append(problem)
 
     domain = ctx.get("domain") or registry.domain
     if domain and domain not in card.domains and "*" not in card.domains:
-        reasons.append(f"domain: {domain} not in {', '.join(card.domains) or 'no domains'}")
+        reasons.append(f"Covers {_names(card.domains) or 'no domain'} only, not {domain}.")
 
     health = registry.health(agent_id)
     if health != "up":
-        reasons.append(f"health: {health}, not up")
+        reasons.append(f"Health is {health}.")
 
     if book.is_quarantined(agent_id):
-        reasons.append(f"quarantine: {book.quarantine_reason(agent_id)}")
+        reasons.append(f"Quarantined ({book.quarantine_reason(agent_id)}).")
 
     budget = _budget(ctx)
     if budget is not None and spec.cost > budget:
-        reasons.append(f"budget: level cost {spec.cost} exceeds remaining budget {budget}")
+        reasons.append(f"Costs {spec.cost}, more than the {budget} left in the budget.")
 
-    if agent_id in (ctx.get("producer_agents") or []):
-        reasons.append("maker_checker: agent produced the work this task checks")
+    producers = ctx.get("producers", ctx.get("producer_agents")) or []
+    if CHECKED_TYPE in cap.consumes and agent_id in producers:
+        reasons.append("Made claims this check would review (maker-checker).")
 
     cap_n = ctx.get("vendor_cap")
     if cap_n is not None:
         used = (ctx.get("vendor_counts") or {}).get(card.vendor, 0)
         if used >= cap_n:
-            reasons.append(f"vendor_cap: {card.vendor} already supplies {used} of {cap_n} agents in this swarm")
+            reasons.append(f"{card.vendor} already supplies {used} of the {cap_n} agents allowed per vendor.")
 
     if agent_id in (ctx.get("exclude_agents") or []):
-        reasons.append("excluded: already tried on this node")
+        reasons.append("Already tried on this task.")
     return reasons
 
 
@@ -125,11 +136,11 @@ def rank(registry: Registry, book: ScoreBook, capability: str, ctx: Mapping) -> 
         reasons = eligibility_reasons(registry, book, cap, listing, ctx)
         if level != start:
             if level_rank(level) < level_rank(min_level):
-                reasons.append(f"level: below minimum level {min_level}")
+                reasons.append(f"Below the minimum level {min_level}.")
             else:
-                reasons.append(f"level: start level is {start}; {level} needs an approved upgrade")
+                reasons.append(f"Starts at {start}; {level} needs an approved upgrade.")
         if reasons:
-            rejected.append(Candidate(agent_id=agent_id, level=level, score=sc, rejected_because="; ".join(reasons)))
+            rejected.append(Candidate(agent_id=agent_id, level=level, score=sc, rejected_because=" ".join(reasons)))
         else:
             eligible.append((-sc, card.levels[level].cost, agent_id,
                              Candidate(agent_id=agent_id, level=level, score=sc)))

@@ -37,13 +37,13 @@ def test_fabricated_citation_strike(market, mk):
 
 
 def test_quality_fail_asks_for_one_level_upgrade(market, ledger):
-    a = market.on_failure(("ContractReader", "L1"), g(0.25, reasons=["C: accounted for 1 of 4"]), [], [],
+    a = market.on_failure(("ContractReader", "L1"), g(0.25, reasons=["Found 1 of 4 required items."]), [], [],
                           ctx={"investigation_id": "inv-2"})
     assert (a.kind, a.target, a.needs_human) == ("upgrade", ("ContractReader", "L2"), True)
     [ev] = ledger.events("inv-2", "recovery_decided")
     d = ev.payload["details"]
     assert d["from"] == ["ContractReader", "L1"] and d["to"] == ["ContractReader", "L2"]
-    assert d["extra_cost"] == 2 and d["failed_checks"] == ["C: accounted for 1 of 4"]
+    assert d["extra_cost"] == 2 and d["failed_checks"] == ["Found 1 of 4 required items."]
     assert "notice" not in d
 
 

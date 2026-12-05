@@ -23,15 +23,15 @@ def test_clean_result_scores_one(mk):
 def test_malformed_output_dict_gets_s_zero(mk):
     g = Grader().grade(mk.envelope(), {"status": "done", "claims": "not a list"}, []).grade
     assert g.S == 0 and g.r == 0
-    assert g.reasons[0].startswith("S: output does not parse")
+    assert g.reasons[0].startswith("Output is not a valid result")
 
 
 def test_failed_status_and_empty_output(mk):
     env = mk.envelope()
     g = Grader().grade(env, mk.result([], status="failed"), []).grade
     assert g.S == 0 and g.r == 0
-    assert "S: status is failed" in g.reasons
-    assert any("no claims and no contract_findings" in r for r in g.reasons)
+    assert "The agent reported failure." in g.reasons
+    assert "No claims and no contract_findings output." in g.reasons
 
 
 def test_per_capability_validator(mk):
@@ -42,7 +42,7 @@ def test_per_capability_validator(mk):
     good = mk.result([c], artifacts={"contract_findings": [{"clause": "14.2", "text": "subcontract"}]})
     served = [mk.snapshot("E1", TEXT)]
     assert grader.grade(env, bad, served).grade.S == 0
-    assert "S: contract_findings[0] missing text" in grader.grade(env, bad, served).grade.reasons
+    assert "contract_findings item 1 is missing text." in grader.grade(env, bad, served).grade.reasons
     assert grader.grade(env, good, served).grade.S == 1
     # other capabilities are unaffected by this validator
     assert grader.grade(mk.envelope(capability="policy.check"), bad, served).grade.S == 1
@@ -94,7 +94,7 @@ def test_low_coverage_uses_gateway_scope(mk):
     res = mk.result([mk.claim("c1", "E1", TEXT, "PrintNest")], accounted=1, in_scope=1)  # agent claims 1/1
     g = Grader().grade(env, res, [mk.snapshot("E1", TEXT, total_in_scope=4)]).grade  # gateway says 4
     assert g.C == 0.25 and g.q == 0.25 and g.r == 0.25
-    assert "C: accounted for 1 of 4 items in scope" in g.reasons
+    assert "Accounted for 1 of 4 items in scope." in g.reasons
 
 
 def test_non_countable_coverage_is_one(mk):
@@ -116,7 +116,7 @@ def test_over_twice_sla_scores_zero(mk):
               {"kind": "tool_call", "simulated_ms": 900}]
     g = Grader().grade(mk.envelope(sla_ms=1000), res, served).grade
     assert g.q == 1 and g.f == 0 and g.r == 0
-    assert any("over 2xSLA" in r for r in g.reasons)
+    assert "Aborted at 2×SLA (2400 ms > 2000 ms)." in g.reasons
 
 
 def test_gateway_abort_scores_zero(mk):
@@ -142,4 +142,4 @@ def test_missing_sla_is_reported(mk):
     env.budget = {}
     res = mk.result([mk.claim("c1", "E1", TEXT, "PrintNest")])
     g = Grader().grade(env, res, [mk.snapshot("E1", TEXT, simulated_ms=10**9)]).grade
-    assert g.f == 1 and any("no sla_ms" in r for r in g.reasons)
+    assert g.f == 1 and "No SLA in the task budget, so timeliness was not checked." in g.reasons

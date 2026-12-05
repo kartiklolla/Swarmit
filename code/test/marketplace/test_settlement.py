@@ -78,7 +78,7 @@ def test_discarded_flag_and_unknown_outcome(market):
     with pytest.raises(ValueError):
         market.settle("inv", [{"something": 1}])
     with pytest.raises(ValueError, match="no grade"):
-        market.settle("inv", [{"attempt_id": "never-graded", "listing": ["Policy", "L1"], "capability": POL}])
+        market.settle("inv-2", [{"attempt_id": "never-graded", "listing": ["Policy", "L1"], "capability": POL}])
 
 
 def test_settle_emits_score_changed(market, ledger):
