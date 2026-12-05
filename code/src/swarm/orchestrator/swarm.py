@@ -307,7 +307,8 @@ class Swarm:
     def _ctx(self) -> dict:
         """What the marketplace needs to filter candidates (keys listed in HANDOFF.md for P1)."""
         return {"investigation_id": self.id, "min_level": self.config.min_level, "domain": self.config.domain,
-                "llm_available": llm_available(self.llm),
+                # L3 agents use the gateway's model, which may differ from the orchestrator's (ORCH_LLM_*)
+                "llm_available": llm_available(getattr(self.deps.gateway, "llm_client", self.llm)),
                 "budget_left": self.config.budget_cost - self.cost_spent, "exclude_agents": [],
                 "producers": sorted({c["agent_id"] for c in self.bb.claims.values()})}
 

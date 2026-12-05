@@ -277,3 +277,22 @@ def test_orch_key_without_model_is_refused(monkeypatch):
     _env(monkeypatch, ORCH_LLM_API_KEY="k2")
     with pytest.raises(ValueError, match="ORCH_LLM_MODEL"):
         build()
+
+
+
+def test_l3_follows_the_agents_model_not_the_orchestrators():
+    """ORCH_LLM_* configured but no LLM_* for the agents: L3 upgrades must still not be offered."""
+    from swarm.orchestrator.llm import MockLLM
+    with TestClient(create_app(llm=None, orch_llm=MockLLM({}))) as c:
+        inv = c.post("/api/investigations", json={"objective": S2}).json()["investigation_id"]
+        seen = []
+        while True:
+            body = c.get(f"/api/investigations/{inv}").json()
+            for r in body["open_requests"]:
+                if r["kind"] == "upgrade_approval":
+                    seen.append(r["payload"]["to"])
+                    c.post(f"/api/requests/{r['request_id']}", json={"decision": "approve", "by": "reviewer.raj"})
+            if body["state"] == "IN_REVIEW":
+                break
+            time.sleep(0.05)
+    assert ["contract-reader", "L3"] not in seen
