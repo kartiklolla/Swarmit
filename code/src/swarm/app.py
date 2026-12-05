@@ -53,17 +53,45 @@ def load_env(path: Path = ROOT / ".env") -> None:
                 os.environ.setdefault(key.strip(), value.strip())
 
 
-def llm_from_env() -> LLMClient:
-    """P2's OpenAI-compatible client from LLM_*; one key holder for the planner and (via the gateway) L3 agents."""
-    llm = LLMClient.from_env()
+def _absolute_cache(llm: LLMClient) -> LLMClient:
     if not llm.cache_dir.is_absolute():
         llm.cache_dir = ROOT / llm.cache_dir
     return llm
 
 
-def build(llm=FROM_ENV) -> SimpleNamespace:
-    """The real parts, wired once (P1's wiring from issue #5). `llm=None` runs without a model."""
-    llm = llm_from_env() if llm == FROM_ENV else llm
+def llm_from_env() -> LLMClient:
+    """P2's OpenAI-compatible client from LLM_*: the model L3 agents use (only the gateway holds it)."""
+    return _absolute_cache(LLMClient.from_env())
+
+
+def orchestrator_llm_from_env(agents_llm):
+    """The orchestrator's own model (planner, intake) from ORCH_LLM_*, e.g. OpenAI while L3 agents use Groq.
+
+    ORCH_LLM_MODEL selects it: unset means the orchestrator shares the agents' LLM_* client. Base URL and key may
+    be empty with a model set: recorded answers (var/llm_cache, keyed by model) still replay, as for judges."""
+    model = os.getenv("ORCH_LLM_MODEL", "").strip()
+    if not model:
+        if os.getenv("ORCH_LLM_API_KEY") or os.getenv("ORCH_LLM_BASE_URL"):
+            raise ValueError("ORCH_LLM_API_KEY/ORCH_LLM_BASE_URL are set but ORCH_LLM_MODEL is not")
+        return agents_llm
+    return _absolute_cache(LLMClient(
+        base_url=os.getenv("ORCH_LLM_BASE_URL", ""), api_key=os.getenv("ORCH_LLM_API_KEY", ""), model=model,
+        cache_mode=os.getenv("LLM_CACHE", "readonly"), cache_dir=os.getenv("LLM_CACHE_DIR", "var/llm_cache")))
+
+
+def configured(llm) -> bool:
+    return bool(llm and llm.api_key and llm.base_url and llm.model)
+
+
+def build(llm=FROM_ENV, orch_llm=FROM_ENV) -> SimpleNamespace:
+    """The real parts, wired once (P1's wiring from issue #5). `llm=None` runs without a model.
+
+    `llm` is the L3 agents' model (held by the gateway); `orch_llm` the orchestrator's. Passing `llm` without
+    `orch_llm` (tests) uses it for both."""
+    from_env = llm == FROM_ENV
+    llm = llm_from_env() if from_env else llm
+    if orch_llm == FROM_ENV:
+        orch_llm = orchestrator_llm_from_env(llm) if from_env else llm
     # Checkpoints are Ed25519-signed with a key made at start-up (PLAN §8). ponytail: in memory, so DB_PATH is
     # unused until P1's ledger can persist.
     ledger = AuditLedger(signer=Ed25519PrivateKey.generate())
@@ -72,11 +100,12 @@ def build(llm=FROM_ENV) -> SimpleNamespace:
     settings = data.load_settings()
     orch = Orchestrator(OrchestratorDeps(
         marketplace=market, audit=ledger, host=SubprocessAgentHost(audit=ledger), gateway=gateway,
-        cards=market.card, checkpoint=ledger.checkpoint, llm=llm, entity_index=data.load_entity_index(),
+        cards=market.card, checkpoint=ledger.checkpoint, llm=orch_llm, entity_index=data.load_entity_index(),
         sources=data.load_sources(), discovery_entities=data.load_vendor_ids(),
         tokenize=data.p4_tokenizer(gateway), seal_vault=gateway.seal),
         OrchestratorConfig(asof=settings["as_of"], domain=settings["domain"]))
-    return SimpleNamespace(orch=orch, market=market, ledger=ledger, gateway=gateway, settings=settings, llm=llm)
+    return SimpleNamespace(orch=orch, market=market, ledger=ledger, gateway=gateway, settings=settings, llm=llm,
+                           orch_llm=orch_llm)
 
 
 class NewInvestigation(BaseModel):
@@ -98,8 +127,8 @@ class Review(BaseModel):
     insight_hash: str | None = None
 
 
-def create_app(llm=FROM_ENV) -> FastAPI:
-    s = build(llm)
+def create_app(llm=FROM_ENV, orch_llm=FROM_ENV) -> FastAPI:
+    s = build(llm, orch_llm)
     app = FastAPI(title="Agent Swarm Marketplace", version="1.0")
     app.state.swarm = s
     origins = [o.strip() for o in os.getenv("CORS_ORIGINS", "*").split(",") if o.strip()]
@@ -118,7 +147,7 @@ def create_app(llm=FROM_ENV) -> FastAPI:
 
     @app.get("/health")
     def health():
-        return {"status": "ok", "llm_configured": bool(s.llm and s.llm.api_key and s.llm.base_url and s.llm.model)}
+        return {"status": "ok", "llm_configured": configured(s.llm), "orchestrator_llm_configured": configured(s.orch_llm)}
 
     @app.post("/api/investigations", status_code=201)
     async def investigate(body: NewInvestigation):
