@@ -21,6 +21,7 @@ RUN pip install --no-cache-dir -r code/requirements.txt
 
 # Code, data, eval (tests only), recorded LLM answers (var/llm_cache). .dockerignore keeps .env and .git out.
 COPY --chown=app:app . .
+COPY frontend/dist ./frontend/dist
 RUN mkdir -p var && chown app:app var
 
 USER app

@@ -3,7 +3,7 @@
     python -m swarm.app                      # reads .env if present, serves on 0.0.0.0:$APP_PORT
 
 Endpoints:
-    GET  /api/info (and / for now)            service info: domain, demo users, example objectives
+    GET  /api/info                            service info: domain, demo users, example objectives
     GET  /health                              liveness (Docker HEALTHCHECK)
     POST /api/investigations                  {"objective": str, "requester"?: str, "consistency_check"?: bool}
                                               -> {"investigation_id"}; 422 if not a vendor-risk question
@@ -28,6 +28,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from swarm.agents.host import SubprocessAgentHost
@@ -109,8 +110,7 @@ def create_app(llm=FROM_ENV) -> FastAPI:
             raise HTTPException(404, f"no investigation {inv}")
         return s.orch.swarms[inv]
 
-    @app.get("/")
-    @app.get("/api/info")  # the UI reads this one; "/" will serve the UI's files once it exists
+    @app.get("/api/info")  # the UI reads this one
     def index():
         return {"service": "agent-swarm-marketplace", "domain": s.settings["domain"], "as_of": s.settings["as_of"],
                 "demo_users": {"requester": s.settings["requester"], "reviewer": s.settings["reviewer"]},
@@ -175,6 +175,8 @@ def create_app(llm=FROM_ENV) -> FastAPI:
     @app.get("/api/agents")
     def agents():
         return s.market.scoreboard()
+
+    app.mount("/", StaticFiles(directory=ROOT / "frontend" / "dist", html=True))
 
     return app
 
