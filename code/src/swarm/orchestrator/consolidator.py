@@ -20,6 +20,13 @@ from swarm.orchestrator.models import ObjectiveSpec, RiskInsight
 CONFIDENCE_FORMULA = "mean(r of accepted results) × 0.9^gaps × 0.95^contradictions"
 
 
+def _count(v) -> int:
+    try:
+        return max(0, int(v))
+    except (TypeError, ValueError):
+        return 0
+
+
 def find_contradictions(claims: list[dict]) -> list[dict]:
     groups: dict[tuple[str, str], list[dict]] = defaultdict(list)
     for c in claims:
@@ -77,11 +84,13 @@ def build_insight(*, investigation_id: str, objective: str, spec: ObjectiveSpec,
     gaps = [{"kind": "plan", "type": g["type"], "needed_by": g["needed_by"], "reason": g["reason"]}
             for g in plan_gaps]
     gaps += [{"kind": "capability", **g} for g in node_gaps]
-    for o in outcomes:
-        cov = o.get("coverage") or {}
-        if o["passed"] and cov.get("in_scope", 0) > cov.get("accounted", 0):
+    current = [o for o in outcomes if not o.get("superseded")]   # a re-run replaced these: don't count twice
+    for o in current:
+        cov = o.get("coverage") if isinstance(o.get("coverage"), dict) else {}
+        accounted, in_scope = _count(cov.get("accounted")), _count(cov.get("in_scope"))   # agent data: untrusted
+        if o["passed"] and in_scope > accounted:
             gaps.append({"kind": "evidence", "capability": o["capability"],
-                         "reason": f"covered {cov['accounted']} of {cov['in_scope']} items in scope"})
+                         "reason": f"covered {accounted} of {in_scope} items in scope"})
 
     questions = []
     for g in gaps:
@@ -93,7 +102,7 @@ def build_insight(*, investigation_id: str, objective: str, spec: ObjectiveSpec,
     for u in unsupported:
         questions.append(f"Verify claim {u['claim_id']} from {u['agent_id']}: {u['why']}.")
 
-    rs = [o["r"] for o in outcomes if o["passed"]]
+    rs = [o["r"] for o in current if o["passed"]]
     n_cap_gaps = sum(1 for g in gaps if g["kind"] != "evidence")
     confidence = round((mean(rs) if rs else 0.0) * 0.9 ** n_cap_gaps * 0.95 ** len(contradictions), 3)
 

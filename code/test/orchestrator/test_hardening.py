@@ -384,3 +384,76 @@ def test_aliasing_llm_makes_prompts_replay_stable():
     llm.complete([{"role": "user", "content": "Jane is <NAME_99ff00aa>"}], {})   # another run's salt
     assert seen[0] == seen[1] == "Jane is <NAME_1>"
     assert out1 == {"narrative": "about <NAME_ab12cd34>"}
+
+
+# ── second /code-review ─────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("coverage", [{"in_scope": 5}, {"accounted": "x", "in_scope": "y"}, {"accounted": None}])
+async def test_malformed_coverage_never_halts_the_report(make_orch, world, coverage):
+    def odd(env, w):
+        res = default_result(env, w)
+        res.coverage = coverage
+        return res
+    world.scripts["TransferLog-K"] = odd
+    orch = make_orch()
+    inv = await orch.investigate(DEMO4, "analyst")
+    assert (await orch.wait(inv)).value == "IN_REVIEW", orch.get(inv)["error"]
+
+
+def test_superseded_answers_are_not_counted():
+    from swarm.orchestrator.consolidator import build_insight
+    from swarm.orchestrator.models import ObjectiveSpec
+    spec = ObjectiveSpec(objective_type="investigation", entity_ids=[], requested_outputs=["exposure"],
+                         time_window={"start": "a", "end": "b", "days": 1})
+    old = {"capability": "risk.analyze", "passed": True, "r": 0.9, "superseded": True,
+           "coverage": {"accounted": 1, "in_scope": 2}}
+    new = {"capability": "risk.analyze", "passed": True, "r": 0.6, "coverage": {"accounted": 2, "in_scope": 2}}
+    ins = build_insight(investigation_id="i", objective="o", spec=spec, claims=[], verdicts={}, hypotheses=[],
+                        swarm=[], plan_gaps=[], node_gaps=[], outcomes=[old, new], decision_hash="h")
+    assert ins.confidence == 0.6 and ins.gaps == []
+
+
+def _late_vendor_ref(world):
+    def contract_without_ref(env, w):
+        res = default_result(env, w)
+        res.artifacts.pop("vendor_ref")
+        return res
+
+    async def transfers_with_ref(env, w):
+        await asyncio.sleep(0.05)
+        res = default_result(env, w)
+        res.artifacts["vendor_ref"] = [{"vendor_id": "V-12", "name": "PrintNest", "source_evidence": "TR-9"}]
+        return res
+    world.scripts.update({"ContractReader": contract_without_ref, "TransferLog-K": transfers_with_ref})
+
+
+async def test_failed_rerun_keeps_the_earlier_answer(make_orch, world):
+    _late_vendor_ref(world)
+    orch = make_orch(budget_cost=7)   # 6 paid tasks before Policy re-runs (regulatory has no agent) + FourthParty
+    inv = await orch.investigate(DEMO1, "analyst")
+    await orch.wait(inv)
+    policy = _node(orch, inv, "policy.check")
+    assert policy["state"] == "DONE" and "earlier result kept" in policy["reason"]
+    assert "policy.check:1" in orch.swarms[inv].bb.claims                       # findings not erased
+    assert not any(o.get("superseded") for o in orch.swarms[inv].outcomes)   # nothing replaced it
+
+
+async def test_successful_rerun_replaces_and_supersedes_the_earlier_answer(make_orch, world):
+    _late_vendor_ref(world)
+    orch = make_orch()
+    inv = await orch.investigate(DEMO1, "analyst")
+    await orch.wait(inv)
+    policy = [o for o in orch.swarms[inv].outcomes if o["capability"] == "policy.check"]
+    assert [o.get("superseded", False) for o in policy] == [True, False]
+    assert len(orch.swarms[inv].bb.get("policy_findings")) == 1               # old answer retracted, not doubled
+
+
+async def test_halt_starts_no_new_attempts(make_orch, world, audit):
+    world.grades[("TransferLog-K", "L1")] = [SLOW]
+    orch = make_orch(approval_timeout_s=30)
+    inv = await orch.investigate(DEMO4, "analyst")
+    await orch.wait_for_request(inv, "upgrade_approval")
+    await orch.swarms[inv].halt("operator stop")      # the denied upgrade would otherwise swap to TransferLog-O
+    halted_at = next(e.seq for e in audit.of(inv, "swarm_state_changed") if e.payload["to"] == "HALTED")
+    assert not [e for e in audit.of(inv, "task_delegated") if e.seq > halted_at]
+    assert orch.get(inv)["state"] == "DISSOLVED"

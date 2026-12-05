@@ -51,6 +51,7 @@ class NodeRun:
     seq: int = 0           # attempt-id counter; never reset, so attempt ids stay unique
     dirty_reruns: int = 0
     stale: bool = False    # a new input arrived while this node was running: re-run once it finishes
+    rerun_pending: bool = False  # re-running; the earlier answer stays on the blackboard until the re-run succeeds
 
     @property
     def capability(self) -> str:
@@ -211,6 +212,9 @@ class Swarm:
                              candidates=[c.model_dump() for c in n.decision.candidates])
         listing: Listing | None = tuple(n.decision.chosen)
         while listing is not None:
+            if self._closing:                  # halting/dissolving: never start another attempt
+                n.state, n.reason = NodeState.FAILED, "swarm closing"
+                return
             if n.attempts >= self.config.max_attempts:
                 return self._gap(n, f"{self.config.max_attempts} attempts used", stage="recovery")
             card = self.deps.cards(listing[0])
@@ -313,6 +317,9 @@ class Swarm:
                        action: RecoveryAction) -> Listing | None:
         """Turn the marketplace's advice into the next listing to try, or None (gap recorded)."""
         while True:
+            if self._closing:
+                n.state, n.reason = NodeState.FAILED, "swarm closing"
+                return None
             if action.kind == "gap" or action.target is None:
                 self._gap(n, action.reason, stage="recovery")
                 return None
@@ -332,11 +339,12 @@ class Swarm:
             action = self.deps.marketplace.on_failure(listing, grade, violations, n.history)
 
     def _accept(self, n: NodeRun, res: AgentResult, listing: Listing, outcome: dict) -> None:
-        if n.stale:   # an input changed while it ran: its answer is out of date, run it again
-            n.stale = False
-            outcome["superseded"] = True
-            self._requeue(n, f"dirty re-run: new input arrived while {n.capability} was running")
-            return
+        if n.rerun_pending:   # the re-run succeeded: only now does it replace the earlier answer
+            n.rerun_pending = False
+            self.bb.retract(n.task_id)
+            for o in self.outcomes:
+                if o["task_id"] == n.task_id and o is not outcome:
+                    o["superseded"] = True          # P1 / confidence must not count a replaced answer
         outcome["claim_ids"] = self.bb.add_claims(res.claims, agent_id=listing[0], task_id=n.task_id,
                                                   capability=n.capability)
         for t in sorted(res.artifacts):
@@ -349,8 +357,17 @@ class Swarm:
         if not n.is_post_stage:
             self._detect_needs(n, listing[0], set(res.artifacts))
             self._mark_dirty(n)
+        if n.stale:           # an input changed while it ran: keep this answer for now, run it again
+            n.stale = False
+            self._requeue(n, f"dirty re-run: new input arrived while {n.capability} was running")
 
     def _gap(self, n: NodeRun, reason: str, *, stage: str, state: NodeState = NodeState.GAP, **extra) -> None:
+        if n.rerun_pending and n.final is not None:   # a failed re-run must not erase a good earlier answer
+            n.rerun_pending = False
+            n.state, n.reason = NodeState.DONE, f"re-run failed ({reason}); earlier result kept"
+            self.emit("capability_gap", {"stage": "rerun", "capability": n.capability, "task_id": n.task_id,
+                                         "reason": reason, "kept_previous": True, **extra})
+            return
         n.state, n.reason = state, reason
         self.emit("capability_gap", {"stage": stage, "capability": n.capability, "task_id": n.task_id,
                                      "reason": reason, **extra})
@@ -395,11 +412,8 @@ class Swarm:
                 m.stale = True
 
     def _requeue(self, m: NodeRun, reason: str, parent: str | None = None) -> None:
-        self.bb.retract(m.task_id)
-        for o in self.outcomes:
-            if o["task_id"] == m.task_id:
-                o["superseded"] = True          # P1 should not count a superseded answer twice
-        m.state, m.attempts, m.final, m.history = NodeState.PENDING, 0, None, []
+        m.rerun_pending = True                  # earlier claims/artifacts stay until the re-run succeeds
+        m.state, m.attempts, m.history = NodeState.PENDING, 0, []
         m.dirty_reruns += 1
         self.emit("need_detected", {"capability": m.capability, "reason": reason, "parent_task_id": parent})
 
