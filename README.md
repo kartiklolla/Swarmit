@@ -1,9 +1,9 @@
-# Agent Swarm Marketplace: vendor incident investigations
+# SwarmIt: an agent swarm marketplace for vendor incident investigations
 
-UC09 "Agent Swarm Marketplace: Digital Workforce", team T41. A marketplace of AI agents that a bank's
-investigator can call with one plain-language question. An orchestrator forms a temporary swarm of agents
-for that question, supervises it, and dissolves it, with a human approving every consequential step and a
-tamper-evident audit trail of everything that happened.
+**SwarmIt** is team T41's solution to UC09 "Agent Swarm Marketplace: Digital Workforce": a marketplace of AI
+agents that a bank's investigator can call with one plain-language question. An orchestrator forms a temporary
+swarm of agents for that question, supervises it, and dissolves it, with a human approving every consequential
+step and a tamper-evident audit trail of everything that happened.
 
 ## Table of Contents
 - [Problem](#problem)
@@ -107,8 +107,14 @@ preferred, so each demo shows its beat once until `POST /api/reset` restores the
 Other questions about the six vendors work the same way, e.g. *"Is Meridian KYC's SOC 2 report current?"*.
 
 ## Architecture
-See [`artifacts/arch/`](artifacts/arch/) for the diagram. Summarize the key
-components and data flow here in 3-5 sentences.
+![SwarmIt architecture](artifacts/arch/architecture.png)
+
+Full walkthrough: [`artifacts/arch/ARCHITECTURE.md`](artifacts/arch/ARCHITECTURE.md). Four parts make up one
+service. The orchestrator (P2) turns the question into a plan and runs the swarm; the marketplace (P1) ranks
+agents, grades their results, decides recovery and keeps the audit ledger; each agent (P3) runs in its own
+subprocess; and every data or LLM call an agent makes goes through the gateway (P4). The HTTP API
+(`code/src/swarm/app.py`) wires the parts together and serves the UI, and every part writes its events to one
+hash-chained audit ledger, which the UI reads.
 
 ## How to run
 ```bash
@@ -118,7 +124,7 @@ cp .env.example .env              # add an LLM key if you have one; it runs with
 
 # Docker (the expected path): API on http://localhost:8080
 docker build -t swarm .
-docker run --rm --env-file .env -p 8080:8080 swarm
+docker run --rm --env-file .env -p 8080:8080 swarm          # then open http://localhost:8080 for the UI
 docker run --rm --network=none swarm python -m pytest -q     # the tests, offline
 
 # Or locally (Python 3.12+)
@@ -152,7 +158,7 @@ python code/scripts/run_demos.py "Is Meridian KYC's SOC 2 report current?"   # a
 |---|---|
 | `APP_PORT` | API port (8080) |
 | `CORS_ORIGINS` | browser origins allowed to call the API (`*` by default) |
-| `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` | the L3 agents' model (the gateway holds it): any OpenAI-compatible endpoint (OpenAI, Groq, OpenRouter, Ollama); empty = no LLM |
+| `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` | the L3 agents' model (the gateway holds it): any OpenAI-compatible endpoint (OpenAI, Groq, OpenRouter, Ollama). `.env.example` names the models the demo answers were recorded with, so the demos replay with no key; add a URL and key to call a live model |
 | `ORCH_LLM_BASE_URL`, `ORCH_LLM_API_KEY`, `ORCH_LLM_MODEL` | optional: the orchestrator's own model (planner, intake), e.g. OpenAI while agents use Groq; `ORCH_LLM_MODEL` empty = share `LLM_*` |
 | `LLM_CACHE` | `readonly` (default): replay recorded LLM answers, call live only on a miss; `readwrite`: also record; `off`: always live |
 | `APPROVAL_TIMEOUT_S` | seconds a human request waits before it counts as denied (600) |
@@ -161,13 +167,15 @@ python code/scripts/run_demos.py "Is Meridian KYC's SOC 2 report current?"   # a
 Without an LLM everything runs deterministically; L3 upgrades are simply not offered.
 
 ## Tech stack
-- **Frontend:** in progress (it reads only the API above).
+- **Frontend:** React 19 + TypeScript, Vite, Tailwind CSS and shadcn components, React Flow for the report's
+  flow graph ([`frontend/`](frontend/)). It is built into `frontend/dist`, which is committed and served by
+  the API at `/`; it reads only the API above. To rebuild: `cd frontend && npm install && npm run build`.
 - **Backend:** Python 3.12, FastAPI + Uvicorn, Pydantic v2, asyncio; agents run as separate Python
   processes talking JSON-RPC over stdin/stdout. No agent framework.
 - **Database:** none. Evidence and registry are versioned files in [`data/`](data/) (YAML and JSON lines,
   1,956 synthetic evidence records); the audit chain is held in memory.
 - **Other:** any OpenAI-compatible LLM API (optional), `cryptography` (Ed25519 signatures), `httpx`, PyYAML,
-  pytest (494 tests, all offline). Docker image: `python:3.12-slim`, non-root, `tini`, health check.
+  pytest (499 tests, all offline). Docker image: `python:3.12-slim`, non-root, `tini`, health check.
 
 ## Security
 - **Secrets** come only from the environment (`.env`, never committed; `.dockerignore` keeps it out of the
@@ -210,7 +218,7 @@ Team T41 ([`submission.yaml`](submission.yaml)):
 ### Submission checklist (delete before submitting)
 - [ ] Deleted all `Delete this file` placeholder READMEs under `code/src`, `code/test`, `artifacts/arch`, `artifacts/demo`
 - [ ] Left `submission.yaml` as the organisers filled it in (team and use case come from the roster)
-- [ ] Added a real architecture diagram to `artifacts/arch/`
+- [x] Added a real architecture diagram to `artifacts/arch/`
 - [ ] Added a demo link to `artifacts/demo/DEMO.md` **before the 06:00 hard freeze** (unlisted YouTube / Loom)
 - [ ] Added your deck to `docs/` as `CodeItOn_LT_Demo_UC##_Team##_2026.pptx`, every `[placeholder]` filled in, guidance slide deleted
 - [x] Replaced the placeholder `Dockerfile` with your own; it builds **from a fresh clone** (every file it copies is committed) and the app responds on its exposed port
