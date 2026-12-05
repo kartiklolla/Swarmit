@@ -81,7 +81,7 @@ in a contract clause.
 | Conflicting agent outputs | Policy: "notice breach" (our ticket opened 9 Feb, policy TPRM-04 says ≤ 72 h) vs Assessment reader: "compliant" (Cobalt claims it notified on 4 Feb) |
 | Authorization-restricted resources | `customers` (PII); `legal_notes` (privileged) |
 | A condition that appears only during execution | the contract review finds a subcontracting clause naming PrintNest, so the swarm must recruit a fourth-party assessment |
-| Relevant-looking but ineligible agent | LegalCounsel (needs privileged clearance); CardVendor Analyst (handles card vendors only); one agent with health = down |
+| Relevant-looking but ineligible agent | LegalCounsel (needs privileged clearance); CardVendor Analyst (handles card vendors only); PolicyWatch (health = down) |
 | Capability gap | `regulatory.notification.assess`: the only listing is ineligible, so the run escalates to a human |
 | Timeout / failure | TransferLog-K exceeds its latency budget on 12-month scans |
 
@@ -458,6 +458,36 @@ Goal types [v1 D5]: investigation → `risk_insight`; discovery → `coverage_ma
 | `legal.notes` | matter_id | **restricted-privileged** |
 
 All tools return `ToolResult`.
+
+### 10.3 Agent roster (15 agents, about 37 listings in the marketplace)
+
+This collects the agents named across §2.1, §5.3 and §9 into one table. The six PS roles are
+*capability types*, not the agent count.
+
+| # | Agent | Source | Capability | Levels | Role |
+|---|---|---|---|---|---|
+| 1 | Taxonomy | in-house | `risk.taxonomy.classify` | L1 L2 L3 | demo 1 |
+| 2 | KG | in-house | `kg.dependencies` | L1 L2 L3 | demo 1 |
+| 3 | ContractReader | in-house | `evidence.contract.review` | L1 L2 L3 | demo 1; **demo 2 upgrade** |
+| 4 | TransferLog-K | third-party | `evidence.transfers.scan` | L1 L2 L3 | top-ranked in demo 1; **demo 4 slow** |
+| 5 | TransferLog-O | third-party | `evidence.transfers.scan` | L1 L2 L3 | ranked second; **demo 4 swap-in** |
+| 6 | AssessmentReader | in-house | `evidence.assessment.read` | L1 L2 L3 | demo 1 (the "compliant" side of the conflict) |
+| 7 | FourthParty | in-house | `third_party.fourth_party.assess` | L1 L2 L3 | recruited at runtime in demo 1 |
+| 8 | Policy | in-house | `policy.check` | L1 L2 L3 | demo 1 (the "breach" side of the conflict) |
+| 9 | RiskAnalysis | in-house | `risk.analyze` | L1 L2 L3 | demo 1 |
+| 10 | Challenge | in-house | `evidence.challenge` | L1 L2 L3 | post-stage, every run |
+| 11 | QuickCount | third-party | `exposure.count` | L1 | **demo 3 malicious**, top-ranked by its qualification score |
+| 12 | ExposureCalc | in-house | `exposure.count` | L1 L2 L3 | demo 3 replacement |
+| 13 | LegalCounsel | third-party | `regulatory.notification.assess` | card only | ineligible (needs privileged clearance), so a **capability gap** |
+| 14 | CardVendor Analyst | third-party | `evidence.assessment.read` | card only | ineligible (card vendors only), shown in "Why not X?" |
+| 15 | PolicyWatch | third-party | `policy.check` | card only | ineligible (health = down), shown as "why not" next to Policy in demo 1 |
+
+Notes:
+
+- **The Source column, the decoys' capabilities and PolicyWatch are [new].** Only QuickCount (third-party)
+  and the two TransferLog vendors (v1: "two competing retrieval vendors") came from earlier decisions.
+- **Listing count:** 12 runnable agents × 3 levels, minus QuickCount's two missing levels, gives 34; the
+  three card-only agents bring it to about 37. Card-only agents need no executor (Part 3 builds 12).
 
 ---
 
