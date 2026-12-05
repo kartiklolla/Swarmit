@@ -3,6 +3,7 @@
 .env
 **/__pycache__
 **/*.pyc
+frontend/node_modules
 .venv
 venv
 .pytest_cache

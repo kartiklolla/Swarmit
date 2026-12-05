@@ -32,7 +32,7 @@ export function Navbar({ llm }: { llm: boolean | null }) {
                 ? "border-brand/25 bg-brand/8 text-brand"
                 : "border-border bg-muted/60 text-muted-foreground",
             )}
-            title={llm === null ? "Checking the API" : llm ? "The server has an LLM configured" : "No LLM configured; the planner falls back to rules"}
+            title={llm === null ? "Checking the API" : llm ? "An LLM is available: live, or recorded answers to replay" : "No LLM available; the planner falls back to rules"}
           >
             <span
               className={cn(

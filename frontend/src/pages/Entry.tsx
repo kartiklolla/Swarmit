@@ -47,7 +47,7 @@ export default function Entry() {
       () => undefined,
     )
     api.health().then(
-      (h) => !cancelled && setLlm(h.llm_configured),
+      (h) => !cancelled && setLlm(h.llm_available),
       () => !cancelled && setLlm(false),
     )
     api.agents().then(

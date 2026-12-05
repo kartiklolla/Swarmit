@@ -73,7 +73,8 @@ class Orchestrator:
         sw.review(decision, by, note, rejected_claims, insight_hash)
         child = None
         if decision == "further":
-            child = await self.investigate(f"{sw.objective} Further investigation requested: {note}", sw.requester,
+            ask = f"Further investigation requested: {note.strip()}" if note.strip() else "Further investigation requested."
+            child = await self.investigate(f"{sw.objective} {ask}", sw.requester,
                                            parent_id=investigation_id)
             sw.children.append(child)
             sw.emit("child_swarm_created", {"child_id": child, "note": note}, actor=by)

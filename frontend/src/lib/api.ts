@@ -105,6 +105,7 @@ export interface Info {
 export interface Health {
   status: string
   llm_configured: boolean
+  llm_available: boolean
 }
 
 class ApiError extends Error {
