@@ -1,0 +1,30 @@
+{
+ "key": "bdbf6df766a431ee465bf56b1ac57a428b42079ddaf57e916c8c27d53c53105d",
+ "request": {
+  "messages": [
+   {
+    "content": "You write a short summary of a third-party risk investigation for a human reviewer.\nUse only the facts provided. Do not add facts, numbers or conclusions that are not in the input.\nMention contradictions and gaps plainly. At most 120 words.\nReply with JSON: {\"narrative\": \"...\"}",
+    "role": "system"
+   },
+   {
+    "content": "{\"confidence\": 1.0, \"contradictions\": [], \"findings\": [\"FP-01 contract CT-PN (CT-PN-A9): encryption = required.\", \"FP-01 contract CT-PN (CT-PN-A11): audit rights = granted.\", \"PrintNest may engage onward providers for any part of the work, provided Cobalt is informed in writing beforehand.\", \"PrintNest must notify Cobalt within five business days of becoming aware of unauthorized access.\", \"V-07 attests: Do you use subcontractors for client data? -> yes.\", \"V-07 (V-07) works for FP-01 under contract CT-07: Fees. Fees are invoiced monthly in arrears per mailed statement.\", \"V-07 states it notified clients on 2026-02-04, within 24 h of discovery (limit 72 h): compliant, per the vendor.\", \"V-07 attests: Is all client data encrypted in transit and at rest? -> yes.\", \"Per V-07's attestation, the incident was discovered on or after 2026-02-03.\", \"V-07 prints and mails statements, so it handles customer names and postal addresses.\", \"V-07's SOC 2 assurance is valid until 2025-11-15: LAPSED as of 2026-02-11.\", \"The event is classified as Operational risk > Third-party risk > Fourth-party risk (TX-OPS-TPR-FOURTH).\"], \"gaps\": [], \"hypotheses\": [], \"objective\": \"Can PrintNest subcontract, and how fast must it notify us of a breach?\", \"unsupported\": []}",
+    "role": "user"
+   }
+  ],
+  "model": "gpt-5.4-mini-2026-03-17",
+  "schema": {
+   "properties": {
+    "narrative": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "narrative"
+   ],
+   "type": "object"
+  }
+ },
+ "response": {
+  "narrative": "FP-01 contract CT-PN requires encryption and grants audit rights. PrintNest may engage onward providers for any part of the work if Cobalt is informed in writing beforehand. PrintNest must notify Cobalt within five business days of becoming aware of unauthorized access. V-07 attests it uses subcontractors for client data and that client data is encrypted in transit and at rest. V-07 says it notified clients on 2026-02-04 within 24 hours of discovery, and the incident was discovered on or after 2026-02-03. V-07 prints and mails statements, handling customer names and postal addresses. Its SOC 2 assurance was valid until 2025-11-15 and is lapsed as of 2026-02-11."
+ }
+}

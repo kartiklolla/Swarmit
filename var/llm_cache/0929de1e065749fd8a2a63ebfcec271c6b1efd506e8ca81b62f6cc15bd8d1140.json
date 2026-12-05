@@ -1,0 +1,30 @@
+{
+ "key": "0929de1e065749fd8a2a63ebfcec271c6b1efd506e8ca81b62f6cc15bd8d1140",
+ "request": {
+  "messages": [
+   {
+    "content": "You write a short summary of a third-party risk investigation for a human reviewer.\nUse only the facts provided. Do not add facts, numbers or conclusions that are not in the input.\nMention contradictions and gaps plainly. At most 120 words.\nReply with JSON: {\"narrative\": \"...\"}",
+    "role": "system"
+   },
+   {
+    "content": "{\"confidence\": 1.0, \"contradictions\": [], \"findings\": [\"V-07 holds name for 48,210 customers via FD-3.\", \"V-07 holds dob for 48,210 customers via FD-3.\", \"V-07 holds address for 48,210 customers via FD-3.\", \"FD-3 to V-07 (status active).\", \"CTL-TPA-02 covers V-07 (status active).\", \"APP-API-2 integrates_with V-07 (status active).\", \"CTL-SUB-05 covers V-07 (status active).\", \"V-07 provides PR-STMT (status active).\", \"CTL-NTF-04 covers V-07 (status active).\", \"FD-1 to V-07 (status decommissioned).\"], \"gaps\": [], \"hypotheses\": [], \"objective\": \"How many of our customers' records does Cobalt hold, by data type?\", \"unsupported\": []}",
+    "role": "user"
+   }
+  ],
+  "model": "gpt-5.4-mini-2026-03-17",
+  "schema": {
+   "properties": {
+    "narrative": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "narrative"
+   ],
+   "type": "object"
+  }
+ },
+ "response": {
+  "narrative": "V-07 holds name, date of birth, and address for 48,210 customers via FD-3. FD-3 to V-07 is active. V-07 is also covered by CTL-TPA-02, CTL-SUB-05, and CTL-NTF-04, integrates with APP-API-2, and provides PR-STMT, all active. FD-1 to V-07 is decommissioned. No contradictions or gaps were provided."
+ }
+}

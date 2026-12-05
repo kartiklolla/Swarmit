@@ -1,0 +1,45 @@
+{
+ "key": "2d1288cd24dc07508042ed9b391249295cebd9bb9d71260ae0c01d2433491439",
+ "request": {
+  "messages": [
+   {
+    "content": "You classify a bank third-party-risk question into requested outputs. Choose only from this list:\n- exposure: which of our data, processes or customers are exposed, and through which path\n- obligations: whether the vendor met its contractual and policy obligations (e.g. breach notice)\n- controls: whether our controls over the vendor are adequate\n- subcontracting: whether the vendor may or does subcontract (fourth parties)\n- notification_terms: how quickly the vendor must notify us of a breach\n- record_count: how many customer records a vendor holds, by data type\n- data_recipients: which vendors received a given kind of data",
+    "role": "system"
+   },
+   {
+    "content": "Can PrintNest subcontract, and how fast must it notify us of a breach?",
+    "role": "user"
+   }
+  ],
+  "model": "gpt-5.4-mini-2026-03-17",
+  "schema": {
+   "properties": {
+    "requested_outputs": {
+     "items": {
+      "enum": [
+       "exposure",
+       "obligations",
+       "controls",
+       "subcontracting",
+       "notification_terms",
+       "record_count",
+       "data_recipients"
+      ],
+      "type": "string"
+     },
+     "type": "array"
+    }
+   },
+   "required": [
+    "requested_outputs"
+   ],
+   "type": "object"
+  }
+ },
+ "response": {
+  "requested_outputs": [
+   "subcontracting",
+   "notification_terms"
+  ]
+ }
+}
