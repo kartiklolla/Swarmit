@@ -314,3 +314,68 @@ def test_zero_grants_after_revoke(gw):
 def test_runtime_code_never_reads_eval():
     hits = [p for p in (ROOT / "code/src").rglob("*.py") if "expected_outcomes" in p.read_text()]
     assert not hits, hits
+
+
+# ── Issue #3 (from P2) ──────────────────────────────────────────────────────
+
+def test_changes_search_has_no_window_so_demo_1_finds_both_changes(gw):
+    window = ["2025-11-14", "2026-02-12"]  # P2's demo 1 window: both CHG records are older
+    kg, _ = grant(gw, "kg", window=window)
+    gw.call(kg, "graph.neighbors", {"entity_ids": ["V-07"]})  # reaches FD-3, FD-1, APP-API-2
+    risk, att = grant(gw, "risk-analysis", window=window)
+    ids = {r.id for r in gw.call(risk, "changes.search", {"entity_ids": ["FD-3", "FD-1", "APP-API-2"]}).records}
+    assert {"CHG-2188", "CHG-2210"} <= ids and kinds(gw, att) == []
+
+
+def test_root_investigation_id_from_scope(gw):
+    card = CARDS["policy"]
+    env = TaskEnvelope(task_id="T", attempt_id="kid", investigation_id="INV-1-2", capability="policy.check",
+                       level="L1", objective="x", inputs={}, allowed_tools=card.tools,
+                       scope={"entity_ids": ["V-07"], "time_window": WINDOW_365, "root_investigation_id": "INV-1"},
+                       output_type="policy_findings", budget={"sla_ms": 2000})
+    kid = gw.open_grant(env, card)
+    objective_token = gw.tokenize("INV-1", "Lucas Lund")  # P2 tokenizes the objective with the root id
+    text = {r.id: r.text for r in gw.call(kid, "incidents.search", {"entity_ids": ["V-07"]}).records}["INC-4475"]
+    assert objective_token in text
+    assert gw.reveal("INV-1-2", objective_token, by="reviewer.raj") == "Lucas Lund"  # child id works too
+    other, _ = grant(gw, "policy", inv="INV-9")  # an unrelated investigation gets other tokens
+    assert objective_token not in {r.id: r.text for r in gw.call(
+        other, "incidents.search", {"entity_ids": ["V-07"]}).records}["INC-4475"]
+    gw.seal("INV-1")
+    with pytest.raises(Sealed):
+        gw.reveal("INV-1-2", objective_token, by="reviewer.raj")
+
+
+def test_approval_reaches_later_attempts_until_revoked(gw):
+    first, _ = grant(gw, "pii-reader", card=pii_card(), attempt="try-1")
+    gw.call(first, "incidents.search", {"entity_ids": ["V-07"]})  # CUST-0007 now reached
+    req = gw.request_access(first, "customers.lookup", "complaint INC-4475")
+    assert gw.request_access(first, "customers.lookup", "again") == req  # pending request reused
+    assert gw.audit.types().count("access_requested") == 1
+    gw.revoke_all("other-investigation")  # unrelated dissolution changes nothing
+    gw.resolve_access(req.request_id, approved=True)  # usually after the asking attempt has ended
+    second, att = grant(gw, "pii-reader", card=pii_card(), attempt="try-2")
+    assert gw.call(second, "customers.lookup", {"customer_ids": ["CUST-0007"]}).records
+    assert kinds(gw, att) == []
+    other, _ = grant(gw, "policy", attempt="other-agent")  # approval is per agent
+    with pytest.raises(Denied):
+        gw.call(other, "customers.lookup", {"customer_ids": ["CUST-0007"]})
+    narrowed = pii_card().model_copy(update={"tools": CARDS["policy"].tools})  # same agent, tool off its card
+    gid, _ = grant(gw, "pii-reader", card=narrowed, attempt="try-narrow")
+    with pytest.raises(Denied):
+        gw.call(gid, "customers.lookup", {"customer_ids": ["CUST-0007"]})
+    assert gw.revoke_all("INV-1") == 0
+    third, _ = grant(gw, "pii-reader", card=pii_card(), attempt="try-3")
+    with pytest.raises(Denied):
+        gw.call(third, "customers.lookup", {"customer_ids": ["CUST-0007"]})
+
+
+def test_late_approval_after_dissolution_grants_nothing(gw):
+    gid, _ = grant(gw, "pii-reader", card=pii_card())
+    req = gw.request_access(gid, "customers.lookup", "x")
+    gw.revoke_all("INV-1")
+    gw.resolve_access(req.request_id, approved=True)
+    late, _ = grant(gw, "pii-reader", card=pii_card(), attempt="late")
+    gw.call(late, "incidents.search", {"entity_ids": ["V-07"]})  # CUST-0007 in scope: only the lock remains
+    with pytest.raises(Denied, match="without approved request_access"):
+        gw.call(late, "customers.lookup", {"customer_ids": ["CUST-0007"]})
