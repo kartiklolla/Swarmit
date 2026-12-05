@@ -14,17 +14,9 @@ from collections.abc import Callable, Iterable, Mapping
 
 from swarm.contracts import Grade, Listing
 
-from .registry import QUALIFICATION_SEED, Registry, Seed
+from .registry import QUALIFICATION_SEED, Registry, Seed, seed_from_grades
 
 RunFn = Callable[[Listing, Mapping], "Grade | float"]
-
-
-def seed_from_grades(grades: Iterable[float]) -> float:
-    """Mean of qualification grades, rounded to 6 dp; raises ValueError on an empty list."""
-    gs = [float(g) for g in grades]
-    if not gs:
-        raise ValueError("no qualification grades")
-    return round(sum(gs) / len(gs), 6)
 
 
 class QualificationRunner:

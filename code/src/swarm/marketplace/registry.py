@@ -58,6 +58,14 @@ DEFAULT_ACCESS: dict = {
 _DOC_KEYS = ("capabilities", "agents", "levels", "seeds", "seed_scores", "access")
 
 
+def seed_from_grades(grades: Iterable[float]) -> float:
+    """Mean of qualification grades, rounded to 6 dp; raises ValueError on an empty list."""
+    gs = [float(g) for g in grades]
+    if not gs:
+        raise ValueError("no qualification grades")
+    return round(sum(gs) / len(gs), 6)
+
+
 def level_rank(level: str) -> int:
     """Position of a level in L1 < L2 < L3; raises ValueError for anything else."""
     if level not in LEVELS:
@@ -89,10 +97,7 @@ class Seed:
         elif "score" in d:
             r = float(d["score"]) / 100
         else:
-            grades = [float(g) for g in d["grades"]]
-            if not grades:
-                raise ValueError(f"seed {dict(d)!r} has no grades")
-            r = sum(grades) / len(grades)
+            r = seed_from_grades(d["grades"])
         if not 0.0 <= r <= 1.0:
             raise ValueError(f"seed R {r} outside [0, 1]")
         return cls(agent_id=d["agent_id"], level=d["level"], capability=d["capability"], R=round(r, 6),
@@ -164,13 +169,9 @@ class Registry:
 
     def add_seed(self, seed: Seed) -> None:
         """Register a seed; the listing must exist and offer the capability."""
-        card = self._cards.get(seed.agent_id)
-        if card is None:
-            raise ValueError(f"seed for unknown agent {seed.agent_id}")
-        if seed.level not in card.levels:
-            raise ValueError(f"seed for {seed.agent_id} at {seed.level}, which the card does not offer")
-        if seed.capability not in card.capabilities:
-            raise ValueError(f"seed for {seed.agent_id} on {seed.capability}, which the card does not list")
+        problem = self.listing_problem((seed.agent_id, seed.level), seed.capability)
+        if problem:
+            raise ValueError(f"seed for {seed.agent_id} {seed.level} on {seed.capability}: {problem}")
         self._seeds[seed.key] = seed
 
     @classmethod
@@ -274,6 +275,18 @@ class Registry:
             if capability_id in card.capabilities:
                 out.extend((agent_id, lv) for lv in sorted(card.levels, key=level_rank))
         return out
+
+    def listing_problem(self, listing: Listing, capability_id: str) -> str | None:
+        """Why ``listing`` is not a listing for the capability, or None if it is."""
+        agent_id, level = listing
+        card = self._cards.get(agent_id)
+        if card is None:
+            return f"unknown agent {agent_id}"
+        if level not in card.levels:
+            return f"{agent_id} does not offer {level}"
+        if capability_id not in card.capabilities:
+            return f"{agent_id} does not list {capability_id}"
+        return None
 
     def level_spec(self, listing: Listing) -> LevelSpec:
         agent_id, level = listing
