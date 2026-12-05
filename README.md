@@ -212,7 +212,6 @@ Team T41 ([`submission.yaml`](submission.yaml)):
 - [srishtiii17](https://github.com/srishtiii17): marketplace (registry, selection, grading, scoring,
   recovery, audit ledger)
 - [sanvibhowmick](https://github.com/sanvibhowmick): agents and agent host
-- [SaarthakPatwal](https://github.com/SaarthakPatwal): role to be added
 
 ---
 ### Submission checklist (delete before submitting)
