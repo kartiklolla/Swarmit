@@ -11,7 +11,8 @@ Demo 1 gives the "breach" side of the notice conflict: the bank's incident recor
 reached the Third-Party Risk Office on 2026-02-09, six days after discovery, and Cobalt's email went to a
 retired mailbox. AssessmentReader says "compliant" from Cobalt's own attestation.
 
-L1: notice and assurance rules.  L2: also encryption and fourth-party rules.  L3: L2 + LLM obligations.
+L1 and L2: all four rules (demo 1 must show the full picture at L1, so the rules are not split by level).
+L3: L2 + LLM-read obligations.
 Each finding cites the policy text (and the incident record), and links the upstream claims it relied on.
 """
 from __future__ import annotations
@@ -34,7 +35,7 @@ class PolicyAgent(BaseAgent):
     consumes = ["contract_findings", "assessment_findings", "transfer_findings", "taxonomy_class"]
     produces = ["policy_findings"]
     tools = ["policies.get", "incidents.search"]
-    levels = {"L1": {"rules": ["notice", "assurance"]},
+    levels = {"L1": {"rules": ["notice", "assurance", "encryption", "fourth"]},
               "L2": {"rules": ["notice", "assurance", "encryption", "fourth"]},
               "L3": {"rules": ["notice", "assurance", "encryption", "fourth"]}}
     description = "Checks findings against third-party risk and security policy."

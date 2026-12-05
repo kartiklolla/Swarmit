@@ -7,9 +7,10 @@ Assessment records are free text, so this agent parses sentences:
   attestation    "Cobalt notified all affected clients ... on 4 February 2026, within 24 hours of discovery."
 
 Demo 1: it gives the "compliant" side of the notice-timing conflict (Cobalt's attestation).
-L1: questionnaire answers + the vendor's notice attestation.
-L2: also whether its independent assurance is still current (as of the end of the window), and the vendor's
-    public statements (notices tagged with its ID), ruling out same-name companies (e.g. "Cobalt Logistics").
+L1: questionnaire answers, the vendor's notice attestation, and whether its independent assurance is still
+    current as of the end of the window (AS-07-SOC2 expired 2025-11-15: TPRM-02 needs this at L1).
+L2: also the vendor's public statements (notices tagged with its ID), ruling out same-name companies
+    (e.g. "Cobalt Logistics").
 L3: L2, plus the LLM may add attestations the patterns missed.
 """
 from __future__ import annotations
@@ -111,7 +112,7 @@ class AssessmentReaderAgent(BaseAgent):
     consumes = ["entity_set"]
     produces = ["assessment_findings"]
     tools = ["assessments.get", "notices.search"]
-    levels = {"L1": {"check_assurance": False, "read_notices": False, "notice_hours": 72},
+    levels = {"L1": {"check_assurance": True, "read_notices": False, "notice_hours": 72},
               "L2": {"check_assurance": True, "read_notices": True, "notice_hours": 72},
               "L3": {"check_assurance": True, "read_notices": True, "notice_hours": 72}}
     description = "Reads vendor questionnaires, assurance reports, attestations and public statements."

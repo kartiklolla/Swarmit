@@ -1,7 +1,7 @@
 """RiskAnalysis: competing exposure hypotheses, ranked by evidence, with a severity.
 
 One hypothesis per data feed that reaches the vendor in the dependency graph (edge "FD-x to V-y"), plus one
-per fourth party reported upstream (L2):
+per fourth party reported upstream (all levels):
   SUPPORTED    the feed is active and the transfer findings show it sending data in the window (H1: FD-3)
   REFUTED      the feed/API is decommissioned and nothing was sent in the window (H2: FD-1 / APP-API-2)
   PARTIAL      a fourth party handled some of the data (H3: PrintNest, names and addresses)
@@ -28,7 +28,7 @@ class RiskAnalysisAgent(BaseAgent):
     consumes = ["dependency_graph", "contract_findings", "transfer_findings", "assessment_findings"]
     produces = ["hypotheses"]
     tools = ["graph.neighbors", "changes.search", "incidents.search"]
-    levels = {"L1": {"hops": 1, "fourth_parties": False, "complaints": False},
+    levels = {"L1": {"hops": 1, "fourth_parties": True, "complaints": False},
               "L2": {"hops": 2, "fourth_parties": True, "complaints": True},
               "L3": {"hops": 2, "fourth_parties": True, "complaints": True}}
     description = "Builds exposure hypotheses from the graph and evidence and rates severity."

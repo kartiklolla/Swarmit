@@ -9,6 +9,7 @@ What this folder gives the other parts, and what it needs from them. Plan refere
 | `host.py` | `SubprocessAgentHost` (production: one `python -I` child per attempt, JSON-RPC over stdio, 10 s kill, signature check, `agent_spawned`/`agent_killed` events). `InProcessAgentHost` (tests only, no isolation). |
 | `runner.py` | Code that runs inside the child: generates the Ed25519 key, runs the agent, signs the result. The protocol is in its docstring. |
 | `base.py` | `BaseAgent`: tool calls, level knobs, claims with exact-quote citations, L3 LLM extraction with grounding check. |
+| `vocab.py` | When two claims contradict: `find_contradictions(claims)` (same shape as the consolidator's) and `OPPOSING` pairs. Challenge uses it. |
 | `registry.py` | `REGISTRY` (agent_id → code), `code_hash()` (every `swarm` file the agent imports, transitively), `describe_agents()` (card fields for P4). |
 | `taxonomy.py` `kg.py` `contract_reader.py` `transfer_log.py` `assessment_reader.py` `fourth_party.py` `policy.py` `risk_analysis.py` `challenge.py` `exposure.py` | The 12 agents. |
 | `testing.py` | Misbehaving agents (hang, crash, chatty, env probe) used by the host tests only. |
@@ -49,8 +50,21 @@ What this folder gives the other parts, and what it needs from them. Plan refere
   - `verdicts`: `[{"claim_id", "verdict": upheld|contested|refuted|unsupported, "reason", "evidence_ids"}]`
   - `exposure_count`: `[{"vendor_id", "data_type", "customers", "feed_id", "live", "evidence_id", "claim_id"}]`
 - **Policy results**: claims with predicate `policy:<ID>` (e.g. `policy:TPRM-04`) and value `met` | `breached` | `open_question`.
-- **The demo 1 notice conflict**: AssessmentReader and Policy each emit `breach_notice_compliant` for V-07, one `true`, one `false`.
-  Challenge marks both as `contested`.
+- **Demo 1 at L1 shows the full picture** (P4's issue): Policy applies all four rules at L1 (TPRM-04, TPRM-02,
+  SEC-06 breached; TPRM-05 open question), AssessmentReader checks assurance at L1, and RiskAnalysis includes
+  fourth parties at L1 (H-FP-01 partial). The L1 < L2 < L3 depth story is demo 2 (ContractReader).
+- **Contradictions** (`vocab.py`, P4's issue): demo 1 has exactly two.
+  - The notice conflict: AssessmentReader and Policy each emit `breach_notice_compliant` for V-07, one `true`,
+    one `false`.
+  - Encryption: AssessmentReader's `attests_encryption_in_transit` (yes, AS-07-Q25) vs TransferLog's
+    `unencrypted_transfer` (address, dob). This is an `OPPOSING` pair.
+  - Valued predicates are sets: `receives_field` name/dob/address, or `exposure_path` FD-1 refuted vs FD-3
+    supported, are not contradictions. Only the same value with opposite polarity is.
+  - Challenge marks the sides `contested` (the encryption attestation too: contested, not refuted, so it stays in
+    the insight for the reviewer).
+  - **P2**: `from swarm.agents.vocab import find_contradictions` in the consolidator gives the same answer.
+- **ContractReader** gives one `subcontracting` finding per contract, with the strictest reading, citing every
+  subcontracting clause (CT-07-S14 + CT-07-SCH3 = restricted).
 
 ## For P1 (marketplace / grading)
 

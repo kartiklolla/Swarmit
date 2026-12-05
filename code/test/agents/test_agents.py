@@ -82,9 +82,9 @@ def test_assessment_reader_vendor_side(run, h):
     assert ("V-07", "attests_encryption_in_transit", "yes") in preds(r1)
     assert ("V-07", "breach_notice_compliant", "true") in preds(r1)  # Cobalt's own attestation
     assert ("V-07", "incident_discovered", "2026-02-03") in preds(r1)
-    assert not by_pred(r1, "assurance_current")
+    assert ("V-07", "assurance_current", "false") in preds(r1)  # SOC 2 lapsed 2025-11-15 (L1: TPRM-02 needs it)
+    assert not by_pred(r1, "vendor_disclosed_incident")       # public statements are L2
     r2, _ = run("assessment-reader", level="L2", inputs=h.COBALT)
-    assert ("V-07", "assurance_current", "false") in preds(r2)  # SOC 2 lapsed 2025-11-15
     assert ("NT-102", "unrelated_entity", "true") in preds(r2)  # Cobalt Logistics ruled out
     assert ("V-07", "vendor_disclosed_incident", "address,dob,name") in preds(r2)
 
@@ -120,14 +120,15 @@ def test_risk_analysis_hypotheses(run, h):
     assert hy["overall"] == {"hypothesis_id": "overall", "severity": "high", "most_likely": "FD-3"}
 
 
-def test_challenge_contests_notice_and_refutes_encryption_attestation(run, h):
+def test_challenge_contests_notice_and_encryption_attestation(run, h):
     out = demo1(run, h, "L2")
     v = {x["claim_id"]: x for x in out["challenge"].artifacts["verdicts"]}
     notice = [c for r in ("assessment-reader", "policy") for c in by_pred(out[r], "breach_notice_compliant")]
     assert len(notice) == 2 and all(v[c.claim_id]["verdict"] == "contested" for c in notice)
     att = by_pred(out["assessment-reader"], "attests_encryption_in_transit")
     att = [c for c in att if c.citations[0].evidence_id == "AS-07-Q25"][0]
-    assert v[att.claim_id]["verdict"] == "refuted" and v[att.claim_id]["evidence_ids"][0].startswith("TR-FD-3-")
+    # contested, not refuted: the vendor's word and the logs disagree, so it stays a contradiction for review
+    assert v[att.claim_id]["verdict"] == "contested" and v[att.claim_id]["evidence_ids"][0].startswith("TR-FD-3-")
     for c in by_pred(out["risk-analysis"], "exposure_path"):  # different paths are not a contradiction
         assert v[c.claim_id]["verdict"] == "upheld"
 

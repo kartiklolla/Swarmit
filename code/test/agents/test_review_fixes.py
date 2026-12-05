@@ -413,3 +413,68 @@ async def test_slow_startup_does_not_use_the_agents_own_time(gw, h, monkeypatch)
     host = SubprocessAgentHost(registry={**REGISTRY, **TEST_REGISTRY}, kill_after_s=1, startup_s=30)
     res = await host.run(card, h.make_env(card), gw)
     assert res.status == "done"
+
+
+# ════ P4's demo-1 issues: the full picture at L1, and only real contradictions ════
+
+def _demo1(run, h, level="L1"):
+    out = {}
+    for agent in ("taxonomy", "kg", "contract-reader", "transferlog-k", "assessment-reader"):
+        out[agent], _ = run(agent, level=level, inputs=dict(h.COBALT))
+    out["fourth-party"], _ = run("fourth-party", level=level,
+                                 inputs={"vendor_ref": out["contract-reader"].artifacts["vendor_ref"]})
+    common = {"contract_findings": out["contract-reader"].artifacts["contract_findings"],
+              "assessment_findings": out["assessment-reader"].artifacts["assessment_findings"]
+              + out["fourth-party"].artifacts["assessment_findings"],
+              "transfer_findings": out["transferlog-k"].artifacts["transfer_findings"]}
+    out["policy"], _ = run("policy", level=level, inputs={
+        **h.COBALT, **common, "taxonomy_class": out["taxonomy"].artifacts["taxonomy_class"]})
+    out["risk-analysis"], _ = run("risk-analysis", level=level, inputs={
+        **common, "dependency_graph": out["kg"].artifacts["dependency_graph"]})
+    claims = [c.model_dump(mode="json") for r in out.values() for c in r.claims]
+    out["challenge"], _ = run("challenge", level=level, inputs={"claims": claims})
+    return out, claims
+
+
+def test_demo1_at_l1_shows_every_expected_policy_finding_and_h3(run, h):
+    out, _ = _demo1(run, h, "L1")
+    policy = {c.predicate: c.value for c in out["policy"].claims if c.predicate.startswith("policy:")}
+    assert policy == {"policy:TPRM-04": "breached", "policy:TPRM-02": "breached", "policy:SEC-06": "breached",
+                      "policy:TPRM-05": "open_question"}  # eval/expected_outcomes.yaml S1
+    assert out["policy"].coverage["accounted"] == out["policy"].coverage["in_scope"]
+    hyps = {x["hypothesis_id"]: x for x in out["risk-analysis"].artifacts["hypotheses"]}
+    assert hyps["H-FP-01"]["status"] == "partial" and hyps["H-FP-01"]["data_types"] == ["address", "name"]
+    assert hyps["overall"]["most_likely"] == "FD-3"
+
+
+def test_demo1_has_exactly_the_two_real_contradictions(run, h):
+    from swarm.agents.vocab import find_contradictions
+    out, claims = _demo1(run, h, "L1")
+    verdicts = {v["claim_id"]: v["verdict"] for v in out["challenge"].artifacts["verdicts"]}
+    kept = [c for c in claims if verdicts.get(c["claim_id"]) not in ("refuted", "unsupported")]  # as the consolidator
+    found = {(x["subject"], x["predicate"]) for x in find_contradictions(kept)}
+    assert found == {("V-07", "breach_notice_compliant"),
+                     ("V-07", "attests_encryption_in_transit vs unencrypted_transfer")}
+
+
+def test_multi_valued_predicates_are_sets_and_same_value_opposite_polarity_conflicts():
+    from swarm.agents.vocab import find_contradictions
+    fields = [claim("a", "V-07", "receives_field", "name"), claim("b", "V-07", "receives_field", "dob")]
+    paths = [claim("c", "V-07", "exposure_path", "FD-1", "refutes"), claim("d", "V-07", "exposure_path", "FD-3")]
+    assert find_contradictions(fields + paths) == []
+    same = [claim("e", "V-07", "exposure_path", "FD-3", "refutes")]
+    assert [x["predicate"] for x in find_contradictions(paths + same)] == ["exposure_path"]
+    yes_no = [claim("f", "V-07", "breach_notice_compliant", "Yes"), claim("g", "V-07", "breach_notice_compliant", "true")]
+    assert find_contradictions(yes_no) == []  # one answer, written two ways
+
+
+def test_subcontracting_clauses_of_one_contract_give_one_finding():
+    sched = rec("CT-SCH3", "Schedule 3. Approved subcontractors: Cobalt may subcontract statement printing to "
+                "PrintNest Ltd.", ["V-07", "FP-01"], contract_id="CT-07")
+    main = rec("CT-S14", "14. Supplier shall not subcontract any services without the Bank's prior written consent, "
+               "except to the subcontractors listed in Schedule 3.", ["V-07"], contract_id="CT-07")
+    res = run(ContractReaderAgent, Stub(contracts_get=[sched, main]), level="L1")
+    sub = [c for c in res.claims if c.predicate == "subcontracting"]
+    assert len(sub) == 1 and sub[0].value == "restricted"
+    assert {x.evidence_id for x in sub[0].citations} == {"CT-SCH3", "CT-S14"}
+    assert [r["entity_id"] for r in res.artifacts["vendor_ref"]] == ["FP-01"]

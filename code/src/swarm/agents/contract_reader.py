@@ -58,6 +58,9 @@ def notice_hours(text: str, level: str) -> str | None:
     return None
 
 
+SUBCONTRACT_STRICTNESS = ["permitted", "restricted", "prohibited"]
+
+
 def subcontract_terms(text: str) -> str:
     if re.search(r"\b(shall not|may not|must not)\b", text, re.I):
         return "restricted" if re.search(r"\b(except|without|unless|consent|approval)\b", text, re.I) else "prohibited"
@@ -86,15 +89,25 @@ class ContractReaderAgent(BaseAgent):
                 if topic == "incident_notification":
                     hits = [c for c in hits if self.level != "L1" or notice_hours(c.text, "L1")]
                     hits.sort(key=lambda c: notice_hours(c.text, self.level) is None)  # one that states a limit first
+                if not hits:
+                    continue
+                found.add(topic)
                 if topic != "subcontracting":
-                    hits = hits[:1]  # one clause per topic; every subcontracting clause, to find all named parties
-                for clause in hits:
+                    clause = hits[0]  # one clause per topic
                     value = self._value(topic, clause.text)
                     self.claim(vendor, topic, f"{vendor} contract {clause.fields.get('contract_id', '')} "
                                f"({clause.id}): {topic.replace('_', ' ')} = {value}.", [clause], value=value,
                                patterns=pats[topic], event_time=clause.ts)
-                    found.add(topic)
-                    if topic == "subcontracting" and value != "prohibited":  # a banned party is no subcontractor
+                    continue
+                # Subcontracting: clauses of one contract read together ("restricted, except the subcontractors
+                # listed in Schedule 3"), so ONE finding with the strictest reading, citing every clause.
+                terms = {c.id: subcontract_terms(c.text) for c in hits}
+                value = max(terms.values(), key=SUBCONTRACT_STRICTNESS.index)
+                self.claim(vendor, topic, f"{vendor} contract {hits[0].fields.get('contract_id', '')}: subcontracting "
+                           f"= {value} (" + "; ".join(f"{i}: {t}" for i, t in terms.items()) + ").", hits,
+                           value=value, patterns=pats[topic], event_time=max((c.ts or "" for c in hits)) or None)
+                for clause in hits:  # every party named in a clause that allows it, to recruit FourthParty
+                    if terms[clause.id] != "prohibited":  # a banned party is no subcontractor
                         self._add_refs(refs, vendor, clause, self.vendor_name(vendor))
             for clause in clauses:
                 m = NOTICE_ADDRESS.search(clause.text)

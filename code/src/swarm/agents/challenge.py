@@ -1,9 +1,13 @@
 """Challenge: the fact-checker. Runs after the others, on every run (maker-checker: never its own claims).
 
-L1: conflicting claims (same subject + predicate, different answer) and claims with no citation.
+L1: conflicting claims (rules in vocab.py, shared with the consolidator: yes/no answers that differ, the
+    same value with opposite polarity, and opposing pairs such as "encrypted in transit" vs an
+    unencrypted transfer) and claims with no citation.
 L2: also looks for counter-evidence to vendor attestations itself, and cites it:
     "all data encrypted in transit" vs transfer logs with unencrypted fields, and the change record that
     explains it (e.g. AS-07-Q25 vs TR-FD-3-... and CHG-2188).
+A contradicted attestation is `contested`, not `refuted`: the vendor's word and the logs disagree, and the
+reviewer resolves it, so it stays in the insight as a contradiction (demo 1).
 L3: L2, plus the LLM may flag further inconsistencies in the evidence it fetched.
 
 Output `verdicts`: one per input claim: upheld | contested | refuted | unsupported.
@@ -11,9 +15,8 @@ Output `verdicts`: one per input claim: upheld | contested | refuted | unsupport
 from __future__ import annotations
 
 import re
-from collections import defaultdict
-
 from swarm.agents.base import BaseAgent, truth
+from swarm.agents.vocab import conflict_groups
 
 
 class ChallengeAgent(BaseAgent):
@@ -35,26 +38,13 @@ class ChallengeAgent(BaseAgent):
             if not c.get("citations"):
                 verdicts[c["claim_id"]].update(verdict="unsupported", reason="no citation")
 
-        # Yes/no claims conflict when their answers differ ('yes', 'Yes' and 'true' are the same answer; a claim
-        # with no value answers by its polarity). Valued claims (exposure_path=FD-3 vs FD-1) are different
-        # statements and only conflict on opposite polarity.
-        def answer(c):
-            t = truth(c.get("value"))
-            return t if t is not None else ("true" if c.get("polarity") == "supports" else "false")
-
-        groups = defaultdict(list)
-        for c in claims:
-            v = c.get("value")
-            groups[(c["subject"], c["predicate"], None if v is None or truth(v) else v)].append(c)
-        for (subj, pred, val), cs in sorted(groups.items(), key=lambda kv: (kv[0][0], kv[0][1], str(kv[0][2]))):
-            answers = {answer(c) for c in cs} if val is None else {c.get("polarity") for c in cs}
-            if len(answers) > 1:
-                ids = [c["claim_id"] for c in cs]
-                for c in cs:
-                    if verdicts[c["claim_id"]]["verdict"] == "upheld":
-                        verdicts[c["claim_id"]].update(
-                            verdict="contested", reason=f"conflicts on {pred} for {subj} with "
-                            + ", ".join(i for i in ids if i != c["claim_id"]))
+        for subj, pred, cs in conflict_groups(claims):
+            ids = [c["claim_id"] for c in cs]
+            for c in cs:
+                if verdicts[c["claim_id"]]["verdict"] == "upheld":
+                    verdicts[c["claim_id"]].update(
+                        verdict="contested", reason=f"conflicts on {pred} for {subj} with "
+                        + ", ".join(i for i in ids if i != c["claim_id"]))
 
         if self.k["check_logs"]:
             for c in claims:
@@ -78,7 +68,7 @@ class ChallengeAgent(BaseAgent):
                                   + (f"; {why[0].id} explains why." if why else "."),
                                   [first, *why[:1]], value="true", patterns=[r"unencrypted", r"encrypt"],
                                   derived_from=[c["claim_id"]], event_time=first.ts)
-                verdicts[c["claim_id"]].update(verdict="refuted", reason=mine.statement,
+                verdicts[c["claim_id"]].update(verdict="contested", reason=mine.statement,
                                                evidence_ids=[first.id] + [w.id for w in why[:1]])
 
         self.artifacts["verdicts"] = [verdicts[k] for k in sorted(verdicts)]
