@@ -39,13 +39,16 @@ class Planner:
         self.cache: dict[str, Plan] = {} if cache is None else cache
 
     def plan(self, spec: ObjectiveSpec, objective: str, catalogue: list[Capability],
-             sources: list[dict] | None = None) -> Plan:
+             sources: list[dict] | None = None, *, cacheable: bool = True) -> Plan:
+        """cacheable=False when intake fell back to a default output: two unrelated questions would otherwise
+        share that default spec, and the second would silently get the first one's plan."""
         key = spec.key(catalogue_version(catalogue))
-        if key in self.cache:
+        if cacheable and key in self.cache:
             return self.cache[key].model_copy(update={"source": "cache"})
         proposal, rationale, source = self._propose(spec, objective, catalogue, sources or [])
         plan = validate(proposal, spec, catalogue, key=key, source=source, rationale=rationale)
-        self.cache[key] = plan
+        if cacheable:
+            self.cache[key] = plan
         return plan
 
     def _propose(self, spec, objective, catalogue, sources) -> tuple[list[str], str, str]:
@@ -64,7 +67,7 @@ class Planner:
             out = self.llm.complete(messages, schema)
         except LLMUnavailable:
             return [], "", "fallback"
-        caps = out.get("capabilities", [])
+        caps = out.get("capabilities", []) if isinstance(out, dict) else None
         if not isinstance(caps, list):
             return [], "", "fallback"
         return sorted({str(c) for c in caps}), str(out.get("rationale", "")), "llm"
@@ -93,10 +96,10 @@ def validate(proposal: list[str], spec: ObjectiveSpec, catalogue: list[Capabilit
         # fewest inputs we don't already have, then fewest non-intake inputs, then ID. Deterministic, and keeps
         # runtime-only paths (FourthParty needs vendor_ref) out of the up-front plan even once vendor_ref's
         # producer is planned.
-        def key(c: Capability):
+        def rank(c: Capability):
             exact = [x for x in c.consumes if not is_wildcard(x)]
             return (sum(1 for x in exact if not produced(x)), sum(1 for x in exact if x not in vocab.SEED_TYPES), c.id)
-        return min(cands, key=key)
+        return min(cands, key=rank)
 
     def ensure(cap_id: str, origin: str, stack: tuple[str, ...] = ()) -> None:
         if cap_id in selected or cap_id in stack:
@@ -128,4 +131,5 @@ def validate(proposal: list[str], spec: ObjectiveSpec, catalogue: list[Capabilit
               for c in vocab.POST_STAGES if c in caps]
     return Plan(spec_key=key, capabilities=sorted(selected), nodes=nodes, required_types=required,
                 gaps=sorted(gaps, key=lambda g: (g["type"], g["needed_by"])), source=source,
+                goal_type=vocab.GOAL_TYPES.get(spec.objective_type, ""),
                 rationale=rationale, rejected_ids=rejected)

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 from typing import Callable
 
@@ -75,6 +76,47 @@ class LLMClient:
                 return json.loads(r.json()["choices"][0]["message"]["content"])
         except (httpx.HTTPError, KeyError, IndexError, ValueError) as e:
             raise LLMUnavailable(f"LLM call failed: {type(e).__name__}: {e}") from e
+
+
+# ── PII token aliasing ──────────────────────────────────────────────────────
+# Vault tokens (<CUST_ab12cd34>) are salted per investigation, so the same prompt differs between runs and the
+# response cache can never replay it. Before any call we rename tokens to <CUST_1>, <CUST_2>... in order of
+# appearance, and map them back in the answer (P4's gateway.llm does the same for L3 agents).
+
+_VAULT_TOKEN = re.compile(r"<[A-Z]+_[0-9a-f]{8}>")
+_ALIAS = re.compile(r"<[A-Z]+_\d+>")
+
+
+def alias_tokens(messages: list[dict]) -> tuple[list[dict], dict[str, str]]:
+    order: list[str] = []
+    for m in messages:
+        for t in _VAULT_TOKEN.findall(str(m.get("content", ""))):
+            if t not in order:
+                order.append(t)
+    fwd = {t: f"<{t[1:t.index('_')]}_{i + 1}>" for i, t in enumerate(order)}
+    out = [{**m, "content": _VAULT_TOKEN.sub(lambda x: fwd[x.group()], str(m.get("content", "")))} for m in messages]
+    return out, {a: t for t, a in fwd.items()}
+
+
+def unalias(value, back: dict[str, str]):
+    if isinstance(value, str):
+        return _ALIAS.sub(lambda x: back.get(x.group(), x.group()), value)
+    if isinstance(value, list):
+        return [unalias(v, back) for v in value]
+    if isinstance(value, dict):
+        return {k: unalias(v, back) for k, v in value.items()}
+    return value
+
+
+class AliasingLLM:
+    """Wraps any LLM so prompts are replay-stable: vault tokens aliased out, mapped back in the reply."""
+
+    def __init__(self, inner):
+        self.inner = inner
+
+    def complete(self, messages: list[dict], schema: dict) -> dict:
+        aliased, back = alias_tokens(messages)
+        return unalias(self.inner.complete(aliased, schema), back)
 
 
 class MockLLM:

@@ -7,10 +7,12 @@ swarm dissolves (and, on "further", a linked child swarm starts).
 from __future__ import annotations
 
 import asyncio
+import uuid
 
 from swarm.contracts import HumanRequest
 from swarm.orchestrator.consolidator import render_markdown
 from swarm.orchestrator.deps import OrchestratorConfig, OrchestratorDeps
+from swarm.orchestrator.llm import AliasingLLM
 from swarm.orchestrator.models import SwarmState
 from swarm.orchestrator.planner import Planner
 from swarm.orchestrator.swarm import Swarm
@@ -21,20 +23,20 @@ SETTLED = (SwarmState.IN_REVIEW, SwarmState.DISSOLVED, SwarmState.HALTED)
 class Orchestrator:
     def __init__(self, deps: OrchestratorDeps, config: OrchestratorConfig | None = None):
         self.deps, self.config = deps, config or OrchestratorConfig()
-        self.planner = Planner(deps.llm)          # holds the plan cache across investigations
+        # Every orchestrator-side LLM call goes through the aliasing wrapper (replay-stable prompts).
+        self.llm = AliasingLLM(deps.llm) if deps.llm is not None else None
+        self.planner = Planner(self.llm)          # holds the plan cache across investigations
         self.swarms: dict[str, Swarm] = {}
         self._tasks: dict[str, asyncio.Task] = {}
-        self._seq = 0
 
     # ── contracts.Orchestrator ──────────────────────────────────────────────
 
     async def investigate(self, objective: str, requester: str, *, parent_id: str | None = None) -> str:
-        self._seq += 1
-        inv = f"INV-{self._seq:04d}"
+        inv = f"INV-{uuid.uuid4().hex[:12]}"     # unique across restarts (the audit DB persists); hashes exclude it
         root = self.swarms[parent_id].root_id if parent_id else inv
         tokenized = self.deps.tokenize(objective, root) if self.deps.tokenize else objective
-        sw = Swarm(inv, objective, tokenized, requester, self.deps, self.config, self.planner,
-                   root_id=root, parent_id=parent_id)
+        sw = Swarm(inv, objective, tokenized, requester, self.deps, self.config, self.planner, llm=self.llm,
+                   root_id=root, parent_id=parent_id, family_done=lambda: self._family_done(root))
         self.swarms[inv] = sw
         sw.emit("investigation_created", {"objective": tokenized, "requester": requester, "parent_id": parent_id,
                                           "root_id": root})
@@ -48,10 +50,11 @@ class Orchestrator:
         raise KeyError(f"no open request {request_id}")
 
     async def review(self, investigation_id: str, decision: str, by: str, note: str,
-                     rejected_claims: list[str] | None = None) -> str | None:
-        """Returns the child investigation ID when decision == 'further'."""
+                     rejected_claims: list[str] | None = None, insight_hash: str | None = None) -> str | None:
+        """Returns the child investigation ID when decision == 'further'. Pass the insight_hash the reviewer saw
+        to bind the approval to it (a mismatch is refused)."""
         sw = self.swarms[investigation_id]
-        sw.review(decision, by, note, rejected_claims)
+        sw.review(decision, by, note, rejected_claims, insight_hash)
         child = None
         if decision == "further":
             child = await self.investigate(f"{sw.objective} Further investigation requested: {note}", sw.requester,
@@ -60,6 +63,10 @@ class Orchestrator:
             sw.emit("child_swarm_created", {"child_id": child, "note": note}, actor=by)
         await sw.dissolve()
         return child
+
+    def _family_done(self, root_id: str) -> bool:
+        return all(s.state in (SwarmState.DISSOLVED, SwarmState.HALTED)
+                   for s in self.swarms.values() if s.root_id == root_id)
 
     # ── read side (API + tests) ─────────────────────────────────────────────
 
@@ -77,7 +84,8 @@ class Orchestrator:
             "insight": sw.insight.model_dump() if sw.insight else None,
             "insight_markdown": render_markdown(sw.insight) if sw.insight else None,
             "insight_hash": sw.insight_hash, "decision_hash": sw.decision_hash() if sw.plan else None,
-            "verdict": sw.verdict, "error": sw.error,
+            "verdict": sw.verdict, "error": sw.error, "scope_entities": sw.scope_entities,
+            "audit_verified": sw.audit_verified, "sealed": sw.sealed,
         }
 
     def open_requests(self, investigation_id: str | None = None) -> list[HumanRequest]:
@@ -89,7 +97,11 @@ class Orchestrator:
         sw = self.swarms[investigation_id]
         loop = asyncio.get_running_loop()
         end = loop.time() + timeout
-        while sw.state not in states:
+        def reached() -> bool:
+            # HALTED is passed through on the way to teardown: it only counts once teardown has finished
+            halting = sw.state == SwarmState.HALTED and sw._closing and not sw.closed
+            return sw.state in states and not halting
+        while not reached():
             if loop.time() > end:
                 raise TimeoutError(f"{investigation_id} still {sw.state.value}")
             await asyncio.sleep(0.001)

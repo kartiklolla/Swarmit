@@ -10,7 +10,7 @@ from swarm.orchestrator import vocab
 from swarm.orchestrator.intake import parse_objective
 from swarm.orchestrator.planner import Planner
 from swarm.orchestrator.registry import (load_capabilities, load_entity_index, load_settings, load_sources,
-                                         p4_tokenizer)
+                                         load_vendor_ids, p4_tokenizer)
 
 INDEX = load_entity_index()
 SETTINGS = load_settings()
@@ -34,6 +34,11 @@ def test_our_defaults_match_p4_data():
 def test_entity_index_from_real_entities():
     assert INDEX["cobalt"] == INDEX["cobalt data services"] == "V-07"
     assert INDEX["printnest"] == "FP-01" and INDEX["fd-3"] == "FD-3"
+
+
+def test_discovery_scope_is_every_real_vendor():
+    vendors = load_vendor_ids()
+    assert "V-07" in vendors and "FP-01" not in vendors and all(v.startswith("V-") for v in vendors)
 
 
 def test_scenario_objectives_are_the_demo_objectives():

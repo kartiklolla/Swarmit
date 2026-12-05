@@ -17,10 +17,10 @@ Run the tests: `.venv/bin/python -m pytest -q` (venv at the repo root, gitignore
 |---|---|---|
 | 0–7 | Setup, models, LLM, intake, planner, swarm, recovery, consolidator, review/dissolution | ✅ committed (`aaf1c63` … `ed37a77`) |
 | 8 | P4 alignment + access escalation + unvalidated narrative + data loaders (`registry.py`) | ✅ committed |
-| 9 | Fixes from the independent review (/code-review + 3 reviewer agents) | ⏭ next |
+| 9 | Fixes from the independent review (/code-review + 3 reviewer agents) | ✅ committed |
 
 The orchestrator part is feature-complete against PLAN §11.2. What remains is integration (app.py, with the team).
-Tests: 155 in the whole repo (111 of them P2's; 44 contract + P4 gateway), stable over repeated runs.
+Tests: 187 in the whole repo (143 of them P2's; 44 contract + P4 gateway), stable over repeated runs.
 
 **P2 "done when" (PLAN §11.2)**: each gets a `test_done_*` test, so `pytest -k done` lists them:
 1. demo-1-shaped flow reaches DISSOLVED (§7) · 2. an upgrade waits and is denied on timeout (§5) ·
@@ -114,6 +114,71 @@ Nothing in P4's push touches our folders or contracts.py. Things to wire or adju
 - **Agent IDs** are lowercase-kebab (`contract-reader`, `transferlog-k`); only our fakes use other names.
 - PLAN §10.2 gained a `changes.search` tool (P3/P4 concern, not ours).
 
+## Section 9: review fixes (2026-12-05)
+
+The review was /code-review plus three independent agents (plan conformance, async correctness, P2↔P4
+integration). Every finding is fixed in P2 or handed to the owning part. Tests: `test_hardening.py`, one per finding.
+
+**Cross-team issues raised on GitHub** (self-contained, written for each owner's Claude):
+#3 P4 (changes.search window, root PII salt via `scope.root_investigation_id`, access escalation carry-over),
+#4 P3 (grants via the wrapper, failed-vs-crash, claim vocabulary, artifact shapes),
+#5 P1 (select ctx, grade reasons, `Grade.violations` contracts PR, on_failure ladder, settle, card lookup).
+P2 promised those issues the following, and all of it is now done: unique IDs, `root_investigation_id` in scope,
+every vendor ID in scope for discovery questions, a longer L3 safety kill, and merging of `Grade.violations`.
+
+What changed in P2:
+- **Demo blockers:**
+  - Discovery questions ("any other vendor") scope every vendor (`deps.discovery_entities`, from
+    `registry.load_vendor_ids()`); the spec, and so the cache key, is unchanged.
+  - An attempt that fetched evidence and then raised (e.g. a 2×SLA abort) is graded as `failed`, not treated
+    as a crash, so the ladder offers an upgrade.
+  - Windows follow P4's convention, `[as_of − N, as_of − 1]`.
+- **Governance:**
+  - A second `review()` is refused (flag set before any await); `dissolve()` is idempotent.
+  - `review(..., insight_hash=)` binds the approval to the hash the reviewer saw.
+  - Approvals (upgrade/access) can't come from the requester; `config.approvers` restricts who may approve. Denying is always allowed.
+  - Agents get a `SwarmGateway` exposing only open_grant/call/llm/request_access/served/violations.
+  - The final review must go through `review()`.
+- **Access escalation:**
+  - A duplicate request ID is one request.
+  - A request that races dissolution is denied and never logged after `swarm_dissolved`.
+- **HALTED is a teardown:**
+  - The swarm cancels running tasks, denies requests, revokes, settles (verdict "halted"), seals and emits
+    `swarm_dissolved` → DISSOLVED. It stays HALTED only if grants can't be revoked or teardown itself fails.
+  - `wait()` treats HALTED as finished only once teardown has finished.
+  - The root vault is sealed when the root *and all its children* are finished (`family_done`).
+- **Audit:** `verify()` runs after `swarm_dissolved` (so it covers the last event) and the result is in `get()["audit_verified"]`; an optional `deps.checkpoint` hook is called for P1's checkpoint.
+- **Robustness:**
+  - Malformed challenge verdicts are ignored; junk LLM output (non-dict) falls back; narrative facts are built
+    inside the try.
+  - A CancelledError from the host is a crash, unless the swarm itself is cancelling.
+  - Failed-status results score r = 0.
+  - An upgrade re-offered after a decline becomes a gap (no approval loop).
+  - Answers at the timeout boundary are no longer lost (`asyncio.wait` instead of `wait_for`).
+- **Consistency:**
+  - The insight hash no longer depends on completion order (outcomes, swarm list and gaps are sorted).
+  - `AWAITING_HUMAN` is re-checked right after tasks start.
+  - Investigation IDs are `INV-<uuid12>`.
+  - LLM prompts go through `AliasingLLM` (vault tokens → `<TYPE_n>`), so recorded cassettes replay across runs.
+  - LLM calls run in a thread (`asyncio.to_thread`), so they never block other swarms.
+- **Plan gaps:**
+  - Intake = rules ∪ LLM (closed list), so a partial rule match no longer drops outputs.
+  - Plans from a *default* output are never cached.
+  - Hypotheses are kept only if their `supporting_claims` survived Challenge (otherwise listed as
+    unsupported); those without `supporting_claims` are kept and marked `backed_by: None`.
+  - `Plan.goal_type` is set.
+- **Dirty re-run:** a consumer that is *running* when new input arrives re-runs when it finishes. Re-runs reset the
+  history, and earlier outcomes are marked `superseded` for P1.
+- **Fakes:** cards use `third_party_risk`, and the fake marketplace filters on `ctx["domain"]`.
+
+**Known limitations (not fixed, on purpose):**
+- `select` ctx (`producers`, `budget_left`) is computed at select time, so under a tight budget the choice could
+  depend on agent latency.
+- Intake doesn't parse "since last March"-style windows (the default is 90 days).
+- `test_p4_data.py` uses P4's real Gateway and reads its private `_grants`. It is an integration test, so it will
+  break if P4 renames that.
+- The fake `World.last_gateway` is shared across concurrent agents (fine for the current scripts).
+
 ## Section 8 (what it added, and why)
 
 - **Fixes found by reading P4's data:** default `domain` is now `third_party_risk` (P1's domain filter would have
@@ -172,7 +237,7 @@ Nothing in P4's push touches our folders or contracts.py. Things to wire or adju
 
 ## Next step (updated)
 
-1. Fix the findings of the independent review (section 9).
+1. Re-review sections 8–9 (/code-review) and fix anything it finds.
 2. Integration (team): app.py wiring as in `registry.py`'s docstring; real P1 marketplace + P3 host replace the
    fakes; re-check every item under "Cross-team items" (P1 ctx keys, history shape; P3 claim predicates and IDs).
 

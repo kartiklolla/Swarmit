@@ -15,7 +15,6 @@ from typing import Callable
 
 from swarm.contracts import LLM
 from swarm.orchestrator import vocab
-from swarm.orchestrator.llm import LLMUnavailable
 from swarm.orchestrator.models import ObjectiveSpec
 
 _NUM = {"one": 1, "two": 2, "three": 3, "four": 4, "six": 6, "nine": 9, "twelve": 12, "eighteen": 18,
@@ -53,8 +52,10 @@ def parse_window(text: str, asof: str = vocab.DEFAULT_ASOF) -> dict:
         n_raw, unit = (m.group(1) or "1").lower(), m.group(2).lower()
         n = int(n_raw) if n_raw.isdigit() else _NUM.get(n_raw, 1)
         days = round(n * _UNIT_DAYS[unit])
-    end = date.fromisoformat(asof)
-    return {"start": (end - timedelta(days=days)).isoformat(), "end": end.isoformat(), "days": days}
+    # P4's convention (data/check.py, eval S4): the last N days *before* as_of, i.e. [as_of - N, as_of - 1]
+    today = date.fromisoformat(asof)
+    return {"start": (today - timedelta(days=days)).isoformat(), "end": (today - timedelta(days=1)).isoformat(),
+            "days": days}
 
 
 def match_outputs(text: str) -> list[str]:
@@ -77,20 +78,26 @@ def _ask_llm_for_outputs(llm: LLM, tokenized: str) -> list[str]:
                                       + "\n".join(f"- {k}: {v}" for k, v in vocab.OUTPUT_DESCRIPTIONS.items())},
         {"role": "user", "content": tokenized},
     ]
-    out = llm.complete(messages, schema).get("requested_outputs", [])
-    return sorted({o for o in out if o in vocab.OUTPUTS})
+    out = llm.complete(messages, schema)
+    picked = out.get("requested_outputs", []) if isinstance(out, dict) else []
+    return sorted({o for o in picked if isinstance(o, str) and o in vocab.OUTPUTS}) if isinstance(picked, list) else []
 
 
 def parse_objective(text: str, entity_index: dict[str, str], *, llm: LLM | None = None,
                     tokenize: Callable[[str], str] | None = None, asof: str = vocab.DEFAULT_ASOF) -> IntakeResult:
     entity_ids = extract_entities(text, entity_index)        # before tokenizing
     tokenized = tokenize(text) if tokenize else text
-    outputs, source = match_outputs(text), "rules"
-    if not outputs and llm is not None:
+    # Rules catch the phrasings we know; the LLM (closed list only) catches what rules miss. Union, then sort:
+    # a partial rule match no longer silently drops a requested output.
+    rules = match_outputs(text)
+    extra: list[str] = []
+    if llm is not None:
         try:
-            outputs, source = _ask_llm_for_outputs(llm, tokenized), "llm"
-        except LLMUnavailable:
-            outputs = []
+            extra = _ask_llm_for_outputs(llm, tokenized)
+        except Exception:  # noqa: BLE001 - no key, provider error or junk output: rules alone
+            extra = []
+    outputs = sorted(set(rules) | set(extra))
+    source = ("rules+llm" if rules and set(extra) - set(rules) else "rules" if rules else "llm")
     if not outputs:
         outputs, source = ["exposure"], "default"
     spec = ObjectiveSpec(objective_type=classify_type(text, entity_ids), entity_ids=entity_ids,

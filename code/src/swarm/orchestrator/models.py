@@ -47,6 +47,7 @@ class Plan(BaseModel):
     required_types: list[str]
     gaps: list[dict]                 # [{"type", "needed_by", "reason"}]
     source: Literal["llm", "cache", "fallback"]
+    goal_type: str = ""              # v1 D5: investigation -> risk_insight, discovery -> coverage_map
     rationale: str = ""
     rejected_ids: list[str] = []     # LLM proposals that are not real capability IDs
 

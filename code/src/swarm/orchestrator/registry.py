@@ -4,6 +4,7 @@ Used by app.py at integration to build OrchestratorDeps / OrchestratorConfig:
     settings = load_settings()
     config = OrchestratorConfig(asof=settings["as_of"], domain=settings["domain"])
     deps = OrchestratorDeps(..., entity_index=load_entity_index(), sources=load_sources(),
+                            discovery_entities=load_vendor_ids(),
                             tokenize=p4_tokenizer(gateway), seal_vault=gateway.seal)
 
 Never reads eval/: expected outcomes are evaluation-only (Challenge Overview §3; a test enforces this).
@@ -34,6 +35,17 @@ def load_entity_index(data_dir: Path = DATA) -> dict[str, str]:
             if alias:
                 owners.setdefault(alias.strip().lower(), set()).add(rec["id"])
     return {alias: ids.pop() for alias, ids in sorted(owners.items()) if len(ids) == 1}
+
+
+def load_vendor_ids(data_dir: Path = DATA) -> list[str]:
+    """Every vendor's ID: the scope for discovery questions that name no vendor ("has any other vendor...")."""
+    ids = []
+    for line in (Path(data_dir) / "evidence" / "entities.jsonl").read_text().splitlines():
+        if line.strip():
+            rec = json.loads(line)
+            if rec.get("fields", {}).get("type") == "vendor":
+                ids.append(rec["id"])
+    return sorted(ids)
 
 
 def load_capabilities(data_dir: Path = DATA) -> list[Capability]:

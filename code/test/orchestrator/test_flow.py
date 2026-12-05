@@ -24,7 +24,8 @@ async def test_done_demo1_flow_reaches_dissolved(make_orch, audit, gateway, mark
     assert gateway.revoked == [inv]
     assert market.settled and market.settled[0][0] == inv
     dissolved = audit.of(inv, "swarm_dissolved")[0].payload
-    assert dissolved["grants_left"] == 0 and dissolved["audit_verified"] and dissolved["verdict"] == "approve"
+    assert dissolved["grants_left"] == 0 and dissolved["verdict"] == "approve"
+    assert orch.get(inv)["audit_verified"] is True        # verified after the last event, so it covers it
     review = audit.of(inv, "review_decision")[0].payload
     assert review["insight_hash"] == orch.get(inv)["insight_hash"]       # approval bound to the insight
     assert audit.verify(inv)

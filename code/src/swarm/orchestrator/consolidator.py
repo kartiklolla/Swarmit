@@ -53,6 +53,27 @@ def build_insight(*, investigation_id: str, objective: str, spec: ObjectiveSpec,
 
     contradictions = find_contradictions([{**f} for f in findings])
 
+    # Hypotheses are agent output too: keep one only if its supporting claims survived (template over
+    # validated claims, PLAN §4.7). A hypothesis that names no supporting claims is kept but marked unlinked.
+    surviving = {f["claim_id"] for f in findings}
+    kept = []
+    for h in hypotheses:
+        if not isinstance(h, dict):
+            continue
+        support = h.get("supporting_claims")
+        if isinstance(support, list) and support:
+            backed = sorted(str(c) for c in support if c in surviving)
+            if not backed:
+                unsupported.append({"claim_id": f"hypothesis:{h.get('id')}", "agent_id": "risk.analyze",
+                                    "capability": "risk.analyze", "statement": str(h.get("statement", "")),
+                                    "verdict": "unsupported", "citations": [],
+                                    "why": "none of its supporting claims survived the challenge"})
+                continue
+            kept.append({**h, "backed_by": backed})
+        else:
+            kept.append({**h, "backed_by": None})
+    hypotheses = kept
+
     gaps = [{"kind": "plan", "type": g["type"], "needed_by": g["needed_by"], "reason": g["reason"]}
             for g in plan_gaps]
     gaps += [{"kind": "capability", **g} for g in node_gaps]
@@ -91,9 +112,17 @@ Reply with JSON: {"narrative": "..."}"""
 def write_narrative(llm: LLM, ins: RiskInsight) -> str | None:
     """Optional LLM summary, always labelled 'unvalidated' (PLAN §4.7). Built only from the template's own
     fields (tokenized; no run IDs or timestamps, so the LLM cache can replay it). Any failure -> None."""
+    try:
+        return _narrative(llm, ins)
+    except Exception:  # noqa: BLE001 - odd artifacts, no key, provider down, junk output: the template stands alone
+        return None
+
+
+def _narrative(llm: LLM, ins: RiskInsight) -> str | None:
     facts = {"objective": ins.objective,
              "findings": [f["statement"] for f in ins.findings],
-             "hypotheses": [{k: h.get(k) for k in ("id", "statement", "status")} for h in ins.hypotheses],
+             "hypotheses": [{k: h.get(k) for k in ("id", "statement", "status")} for h in ins.hypotheses
+                            if isinstance(h, dict)],
              "contradictions": [f"{k['subject']} / {k['predicate']}" for k in ins.contradictions],
              "unsupported": [u["statement"] for u in ins.unsupported],
              "gaps": [g.get("capability") or g.get("type") for g in ins.gaps],
@@ -101,10 +130,7 @@ def write_narrative(llm: LLM, ins: RiskInsight) -> str | None:
     messages = [{"role": "system", "content": NARRATIVE_PROMPT},
                 {"role": "user", "content": json.dumps(facts, sort_keys=True)}]
     schema = {"type": "object", "required": ["narrative"], "properties": {"narrative": {"type": "string"}}}
-    try:
-        out = llm.complete(messages, schema)
-    except Exception:  # noqa: BLE001 - no key, provider down, malformed output: the template stands alone
-        return None
+    out = llm.complete(messages, schema)
     text = out.get("narrative") if isinstance(out, dict) else None
     return text.strip()[:2000] if isinstance(text, str) and text.strip() else None
 

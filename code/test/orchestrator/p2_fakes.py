@@ -13,6 +13,8 @@ import inspect
 from dataclasses import dataclass, field
 from typing import Callable
 
+from swarm.orchestrator.vocab import DEFAULT_DOMAIN
+
 from swarm.contracts import (AgentCard, AgentResult, Candidate, Capability, Citation, Claim, DecisionRecord,
                              Event, Grade, HumanRequest, LevelSpec, RecoveryAction, TaskEnvelope, ToolResult,
                              Violation, canonical_json, sha256_hex)
@@ -87,7 +89,7 @@ def make_card(agent_id: str) -> AgentCard:
         levels={lv: LevelSpec(kind="llm" if lv == "L3" else "deterministic", cost=i + 1, sla_ms=1000)
                 for i, lv in enumerate(levels)},
         tools=["contracts.get", "transfers.search", "assessments.get"], permissions=["internal"],
-        data_classification_max="internal", domains=["third_party"], example_tasks=[], limitations=[],
+        data_classification_max="internal", domains=[DEFAULT_DOMAIN], example_tasks=[], limitations=[],
         health="up")
 
 
@@ -141,6 +143,8 @@ class FakeMarketplace:
     def select(self, capability: str, ctx: dict) -> DecisionRecord:
         self.select_calls.append((capability, dict(ctx)))
         excluded = set(ctx.get("exclude_agents", []))
+        if ctx.get("domain") and ctx["domain"] not in make_card(next(iter(AGENTS))).domains:
+            excluded |= set(self.ranking(capability))          # domain filter, like the real P1 one
         if capability == "evidence.challenge":
             excluded |= set(ctx.get("producers", []))   # maker-checker
         cands = [Candidate(agent_id=a, level="L1", rejected_because=why)
@@ -340,7 +344,8 @@ def default_result(env: TaskEnvelope, world: World) -> AgentResult:
     elif c == "risk.analyze":
         claims = [claim(world, env, 1, "hypothesis:H1", "exposure_path", "FD-3", evidence_id="TR-1",
                         derived_from=["evidence.transfers.scan:1"])]
-        arts = {"hypotheses": [{"id": "H1", "statement": "Exposure via FD-3", "status": "supported"},
+        arts = {"hypotheses": [{"id": "H1", "statement": "Exposure via FD-3", "status": "supported",
+                                "supporting_claims": ["evidence.transfers.scan:1"]},
                                {"id": "H2", "statement": "Exposure via APP-API-2", "status": "refuted"}]}
     elif c == "exposure.count":
         claims = [claim(world, env, 1, "vendor:V-07", "records_held", "dob=41200", evidence_id="DS-1")]

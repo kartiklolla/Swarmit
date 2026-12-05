@@ -1,3 +1,5 @@
+from datetime import date
+
 import pytest
 from p2_fakes import DEMO1, DEMO2, DEMO3, DEMO4, ENTITY_INDEX, PARAPHRASES
 
@@ -22,7 +24,9 @@ def test_similar_names_resolve_to_different_entities():
                                        ("previous twelve months", 365), ("last 30 days", 30), ("no window", 90)])
 def test_window_is_relative_to_fixed_asof(text, days):
     w = parse_window(text, asof="2026-02-10")
-    assert w["end"] == "2026-02-10" and w["days"] == days
+    # P4's convention: the N days before as_of, i.e. [as_of - N, as_of - 1]
+    assert w["end"] == "2026-02-09" and w["days"] == days
+    assert (date.fromisoformat("2026-02-10") - date.fromisoformat(w["start"])).days == days
 
 
 @pytest.mark.parametrize("demo", list(EXPECTED))
@@ -43,12 +47,19 @@ def test_entities_extracted_before_tokenizing():
     assert r.spec.entity_ids == ["V-07"] and "Cobalt" not in r.tokenized_objective
 
 
-def test_llm_used_only_when_rules_find_nothing():
+def test_llm_fills_in_what_rules_miss_and_never_invents_outputs():
     llm = MockLLM({"requested_outputs": ["controls", "not_a_real_output"]})
     r = parse_objective("Tell me about Cobalt", ENTITY_INDEX, llm=llm)
     assert (r.outputs_source, r.spec.requested_outputs) == ("llm", ["controls"])
-    parse_objective(DEMO1, ENTITY_INDEX, llm=llm)
-    assert len(llm.calls) == 1      # rules matched, LLM not asked
+    # partial rule match: "notify us on time" isn't in the rules, the LLM adds obligations
+    llm2 = MockLLM({"requested_outputs": ["obligations", "controls"]})
+    r = parse_objective("Did Cobalt notify us on time, and are our safeguards adequate?", ENTITY_INDEX, llm=llm2)
+    assert (r.outputs_source, r.spec.requested_outputs) == ("rules+llm", ["controls", "obligations"])
+
+
+def test_junk_llm_output_falls_back_to_rules():
+    r = parse_objective(DEMO2, ENTITY_INDEX, llm=MockLLM(lambda m, s: ["not", "a", "dict"]))
+    assert r.spec.requested_outputs == ["notification_terms", "subcontracting"] and r.outputs_source == "rules"
 
 
 def test_no_llm_falls_back_to_default_output():
