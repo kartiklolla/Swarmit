@@ -5,6 +5,7 @@ they are never eligible, so they have no executor.
 """
 from __future__ import annotations
 
+import ast
 import importlib
 from pathlib import Path
 
@@ -27,6 +28,7 @@ REGISTRY: dict[str, str] = {
 
 _ALLOWED_PREFIX = "swarm.agents."
 _HERE = Path(__file__).parent
+_SRC = _HERE.parents[1]  # .../code/src, the folder that holds the `swarm` package
 
 
 def load(target: str):
@@ -37,11 +39,45 @@ def load(target: str):
     return getattr(importlib.import_module(module), cls)
 
 
+def _module_file(module: str) -> Path:
+    base = _SRC.joinpath(*module.split("."))
+    for f in (base.with_suffix(".py"), base / "__init__.py"):
+        if f.is_file():
+            return f
+    raise FileNotFoundError(f"no source file for module {module!r}")
+
+
+def _swarm_imports(f: Path) -> set[str]:
+    """The `swarm.*` modules a source file imports (`from swarm.x import y` may also name a submodule y)."""
+    out: set[str] = set()
+    for node in ast.walk(ast.parse(f.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import):
+            out |= {a.name for a in node.names if a.name.split(".")[0] == "swarm"}
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and (node.module or "").split(".")[0] == "swarm":
+            out.add(node.module)
+            for a in node.names:
+                sub = f"{node.module}.{a.name}"
+                base = _SRC.joinpath(*sub.split("."))
+                if base.with_suffix(".py").is_file() or (base / "__init__.py").is_file():
+                    out.add(sub)
+    return out
+
+
 def code_hash(target: str) -> str:
-    """sha256 over the agent's module plus the shared base and runner (what actually executes)."""
-    module = target.partition(":")[0]
-    files = [_HERE / (module.rsplit(".", 1)[1] + ".py"), _HERE / "base.py", _HERE / "runner.py"]
-    return sha256_hex(b"".join(f.read_bytes() for f in files if f.exists()))
+    """sha256 over every swarm source file that runs for this agent: its module, the runner, and everything
+    they import from `swarm` (transitively, e.g. FourthParty -> assessment_reader -> base -> contracts).
+    A missing file raises instead of being skipped."""
+    todo = [target.partition(":")[0], "swarm.agents.runner"]
+    seen: dict[str, Path] = {}
+    while todo:
+        module = todo.pop()
+        if module in seen:
+            continue
+        seen[module] = f = _module_file(module)
+        parents = {".".join(module.split(".")[:i]) for i in range(1, module.count(".") + 1)}  # their __init__ runs
+        todo.extend((_swarm_imports(f) | parents) - seen.keys())
+    files = sorted(set(seen.values()))
+    return sha256_hex(b"".join(f.relative_to(_SRC).as_posix().encode() + b"\n" + f.read_bytes() for f in files))
 
 
 def describe_agents() -> list[dict]:

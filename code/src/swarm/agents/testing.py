@@ -40,7 +40,17 @@ class EnvProbeAgent(BaseAgent):
                                         "isolated": bool(sys.flags.isolated)}]
 
 
+class ForgerAgent(BaseAgent):
+    """Writes a malformed 'result' straight to the real stdout fd, past the runner's redirect."""
+    agent_id = "test-forger"
+
+    def work(self) -> None:
+        os.write(1, b'{"jsonrpc": "2.0", "id": 0, "result": {"status": "done"}}\n')
+        time.sleep(5)
+
+
 TEST_REGISTRY = {
+    "test-forger": "swarm.agents.testing:ForgerAgent",
     "test-hang": "swarm.agents.testing:HangingAgent",
     "test-crash": "swarm.agents.testing:CrashingAgent",
     "test-chatty": "swarm.agents.testing:ChattyAgent",
