@@ -356,3 +356,101 @@ async def hang(env, world):
 
 def crash(env, world):
     raise RuntimeError("agent process exited with code 1")
+
+
+# ── Demo objectives (PLAN §9) and rewordings for the paraphrase test (PLAN §7.5) ─
+
+DEMO1 = ("Cobalt Data Services reported a security incident on 3 Feb. What is our exposure, did Cobalt meet its "
+         "obligations, and are our controls adequate?")
+DEMO2 = "Can PrintNest subcontract, and how fast must it notify us of a breach?"
+DEMO3 = "How many of our customers' records does Cobalt hold, by data type?"
+DEMO4 = "Has any other vendor received customer date-of-birth data in the last 12 months?"
+
+PARAPHRASES: dict[str, list[str]] = {
+    DEMO1: [
+        DEMO1,
+        "After the security incident Cobalt Data Services disclosed on 3 February, what is our exposure? Did Cobalt "
+        "meet its obligations, and are our controls adequate?",
+        "Cobalt reported a breach on Feb 3. How exposed are we, did they comply with their obligations, and are our "
+        "controls good enough?",
+        "Assess our exposure from the Cobalt Data Services incident of 3 Feb, whether Cobalt met its obligations, "
+        "and whether our controls are adequate.",
+        "What's the impact on us of Cobalt's 3 Feb security incident, did Cobalt live up to its obligations, and do "
+        "our controls hold up?",
+        "Cobalt Data Services had a security incident on 3 February. Tell me our exposure, whether they were "
+        "compliant with their obligations, and if our controls are sufficient.",
+        "Investigate the Cobalt incident (3 Feb): exposure, obligations, controls.",
+        "Following Cobalt Data Services' security incident on 3 Feb, how are we exposed, has Cobalt honoured its "
+        "obligations, and are our vendor controls adequate?",
+        "Did Cobalt meet its obligations after its 3 Feb incident, what is our exposure, and are our controls over "
+        "Cobalt adequate?",
+        "We need to understand our exposure to the Cobalt Data Services security incident from 3 Feb, check "
+        "Cobalt's compliance with its obligations, and judge whether our controls are adequate.",
+    ],
+    DEMO2: [
+        DEMO2,
+        "Is PrintNest allowed to subcontract, and how quickly does it have to notify us of a breach?",
+        "May PrintNest use subcontractors, and what is its breach notice period?",
+        "Does PrintNest's contract permit subcontracting? How soon must PrintNest tell us about a breach?",
+        "What does PrintNest's contract say about subcontracting and the breach notification deadline?",
+        "Check whether PrintNest can outsource work, and how fast it must notify us of a security breach.",
+        "PrintNest: can it bring in sub-processors, and what is its notification window for breaches?",
+        "Is subcontracting allowed for PrintNest, and how quickly must PrintNest notify us if breached?",
+        "Can PrintNest hand work to fourth parties, and what's the notice period for telling us about a breach?",
+        "For PrintNest, confirm the subcontracting terms and how fast breach notification must happen.",
+    ],
+    DEMO3: [
+        DEMO3,
+        "How many customer records does Cobalt Data Services hold, broken down by data type?",
+        "Count the customer records held by Cobalt, per data type.",
+        "What number of our customer records sits with Cobalt, by type of data?",
+        "Give me the number of customer records Cobalt Data Services holds for each data type.",
+        "By data type, how many records about our customers does Cobalt have?",
+        "How much customer data does Cobalt hold, by data type?",
+        "What is the volume of our customer records at Cobalt, split by data type?",
+        "Cobalt: how many customer records, per data type?",
+        "Tell me how many of our customer records are held at Cobalt Data Services by data type.",
+    ],
+    DEMO4: [
+        DEMO4,
+        "In the past 12 months, did any other vendor receive customer dates of birth?",
+        "Which other vendors received customer DOB data over the last year?",
+        "Over the past twelve months, has customer date-of-birth data been sent to any other vendor?",
+        "Has customer DOB data been shared with any other third party in the last 12 months?",
+        "List any other vendor that got customer date-of-birth data during the last 12 months.",
+        "Who else received customer birth dates in the previous 12 months?",
+        "In the last 12 months, which vendors received customer date-of-birth fields?",
+        "Did any other supplier receive our customers' dates of birth in the last twelve months?",
+        "Check the last 12 months: has any other vendor been receiving customer DOB data?",
+    ],
+}
+
+
+# ── A "smart" mock planner LLM: answers from the spec it is shown, like a real model would ─
+
+PLANNER_ANSWERS = {
+    "exposure": ["kg.dependencies", "evidence.transfers.scan", "risk.analyze", "risk.taxonomy.classify"],
+    "obligations": ["evidence.contract.review", "evidence.assessment.read", "policy.check",
+                    "regulatory.notification.assess"],
+    "controls": ["evidence.assessment.read", "policy.check"],
+    "subcontracting": ["evidence.contract.review"],
+    "notification_terms": ["evidence.contract.review"],
+    "record_count": ["exposure.count"],
+    "data_recipients": ["evidence.transfers.scan"],
+}
+
+
+def planner_responder(messages, schema):
+    import json as _json
+    if "requested_outputs" in _json.dumps(schema) and "capabilities" not in schema.get("properties", {}):
+        return {"requested_outputs": []}
+    spec = _json.loads(messages[-1]["content"])["spec"]
+    caps = {c for o in spec["requested_outputs"] for c in PLANNER_ANSWERS.get(o, [])}
+    # a real model sometimes adds noise: an invented ID and the post-stage
+    return {"capabilities": sorted(caps) + ["made.up.capability", "evidence.challenge"],
+            "rationale": "chosen for " + ", ".join(spec["requested_outputs"])}
+
+
+def MockLLMPlanner():
+    from swarm.orchestrator.llm import MockLLM
+    return MockLLM(planner_responder)
