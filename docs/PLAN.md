@@ -255,11 +255,21 @@ Other nodes keep running while one node waits for approval [new]. Cap: 4 attempt
    are inputs: same answers ⇒ same outcome.
 2. The planner LLM uses temperature 0 and outputs only capability IDs from an enum, sorted and de-duplicated
    [v1 principle 3].
-3. **LLM response cache** keyed by `sha256(model + messages + schema)` [new, extends v1 L1/K4]. It also
-   gives offline pytest and committed recorded runs for the demo. Prompts must not contain run IDs or
-   timestamps. `LLM_CACHE=readwrite|readonly|off`.
-4. Latency is simulated and deterministic (§5.1).
-5. Each run shows a **decision-record hash**; rerunning the same objective shows the same hash.
+3. **Plan cache, keyed by meaning, not wording** [new]:
+   - Intake turns the prompt into an `ObjectiveSpec`: objective type, entity IDs (deterministic lookup,
+     v1 §5.2), time window, and requested outputs (from a closed list).
+   - The plan is cached under `sha256(canonical_json(spec) + catalogue_version)`.
+   - Two wordings of the same question therefore get the same plan. A different question about the same
+     vendor asks for different outputs, so it gets its own plan.
+   - **No vector or embedding lookup**: a similarity threshold needs tuning, can serve a wrong plan for
+     near-identical but different questions, and v1 already ruled out a vector DB.
+4. **LLM response cache underneath**, keyed by `sha256(model + messages + schema)` [new, extends v1 L1/K4].
+   It only matches identical requests; its job is replays, offline pytest and committed recorded runs for
+   the demo. Prompts must not contain run IDs or timestamps. `LLM_CACHE=readwrite|readonly|off`.
+5. **Paraphrase test** [v1 A2]: about 10 rewordings per demo objective must produce the same
+   `ObjectiveSpec` and the same capability set.
+6. Latency is simulated and deterministic (§5.1).
+7. Each run shows a **decision-record hash**; rerunning the same objective shows the same hash.
 
 Caveat to say in the demo: *same objective + same marketplace state ⇒ same swarm*. After scores change, the
 decision record explains why the choice changed.
@@ -514,7 +524,7 @@ Notes:
 | Part | Owns | Builds | Done when (its own tests pass, with fakes) |
 |---|---|---|---|
 | **P1 Marketplace** | `code/src/swarm/marketplace/`, `code/test/marketplace/` | registry loader (cards, levels, ontology), eligibility filters with reasons, ranking, scoring (§5), validators/grading, recovery ladder (§6.3), quarantine, qualification runner, audit ledger (hash chain, checkpoints) | filter + tie-break tests; **golden test reproduces §5.3**; ladder table test; fabricated citation / quote mismatch / low coverage caught; chain verify catches tampering |
-| **P2 Orchestrator** | `code/src/swarm/orchestrator/`, `code/test/orchestrator/` | LLM client (env-configured, cache, mock), intake, planner (LLM proposal + type check + backward chaining + gap), swarm manager (states, ready-queue, blackboard, D6 recruitment and caps, budgets, AWAITING_HUMAN gates with default deny, upgrade approvals), consolidator (template), review + child swarm, dissolution | with fake marketplace, host and gateway: demo-1-shaped flow reaches DISSOLVED; an upgrade waits for approval and is denied on timeout; an unknown need becomes a gap; same objective twice gives the same plan |
+| **P2 Orchestrator** | `code/src/swarm/orchestrator/`, `code/test/orchestrator/` | LLM client (env-configured, cache, mock), intake, planner (LLM proposal + type check + backward chaining + gap), swarm manager (states, ready-queue, blackboard, D6 recruitment and caps, budgets, AWAITING_HUMAN gates with default deny, upgrade approvals), consolidator (template), review + child swarm, dissolution | with fake marketplace, host and gateway: demo-1-shaped flow reaches DISSOLVED; an upgrade waits for approval and is denied on timeout; an unknown need becomes a gap; same objective twice gives the same plan; the paraphrase test (§7) passes with a mock LLM |
 | **P3 Agents** | `code/src/swarm/agents/`, `code/test/agents/` | agent host (subprocess, stdio JSON-RPC, attempt IDs, safety kill), base agent, the agents from §10.1 with L1/L2 deterministic knobs and an L3 prompt path via `gateway.llm`, QuickCount (grabs `customers`), TransferLog-K (broad) vs TransferLog-O (targeted), Ed25519 signing | each agent runs against a fake gateway with inline records; L1 vs L2 give observably different coverage; L3 works with a mock LLM; QuickCount triggers a restricted call; a hung agent is killed |
 | **P4 Data + Gateway** | `data/`, `eval/`, `code/src/swarm/gateway/`, `code/test/gateway/` | generate the synthetic dataset with the Challenge Overview §4 prompt (story §2.1) and `data/check.py`; agent cards and qualification tasks; tools (§10.2) with simulated latency; gateway (grants bound to the caller, ABAC, scope, restricted deny, `request_access`, snapshots, violations, LLM proxy, revoke); PII tokenizer and vault | `check.py` confirms every required element in §2.1 and all foreign keys; gateway tests: restricted deny, out-of-grant deny, scope, stable tokens, snapshot recorded, 2×SLA abort, zero grants after revoke |
 
@@ -580,6 +590,6 @@ noise agents for the scale story.
    - the formula constants in §5 (0.3 step, strike factors, the 0.5 quarantine line, q ≥ 0.7 pass)
    - "grade did not improve ⇒ swap"
    - the 4-attempt cap
-   - the LLM response cache
+   - the plan cache keyed by `ObjectiveSpec`, and the LLM response cache under it (§7)
    - tool list §10.2 and capability IDs §10.1
    - the dataset story §2.1
