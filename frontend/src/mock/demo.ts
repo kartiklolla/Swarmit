@@ -235,15 +235,15 @@ function build(): MockFrame[] {
     ["exposure.count", "quickcount", "L1", 92],
   ]
 
-  s.emit("plan_validated", { capabilities: picks.map((p) => p[0]), gaps: [] }, { actor: "planner" })
+  s.emit("plan_validated", {
+    capabilities: picks.map((p) => p[0]), gaps: [],
+    required_types: ["taxonomy_class", "dependency_graph", "contract_findings", "assessment_findings",
+                     "exposure_count"],
+  }, { actor: "planner" })
   s.setState("ACTIVE")
 
   const alsoRan: Record<string, Array<[string, string, number]>> = {
-    "evidence.assessment.read": [["assessment-reader", "L2", 86], ["assessment-reader", "L3", 88]],
     "exposure.count": [["exposure-calc", "L1", 84]],
-    "evidence.contract.review": [["contract-reader", "L2", 80], ["contract-reader", "L3", 85]],
-    "risk.taxonomy.classify": [["taxonomy", "L2", 86], ["taxonomy", "L3", 88]],
-    "kg.dependencies": [["kg", "L2", 88], ["kg", "L3", 88]],
   }
 
   const rejections: Record<string, Array<[string, string, string]>> = {

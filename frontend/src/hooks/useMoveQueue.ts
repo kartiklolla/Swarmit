@@ -11,9 +11,9 @@ export interface Move {
   phase: MovePhase
 }
 
-const APPROACH_MS = 280
-const RIDE_MS = 440
-const SETTLE_MS = 200
+const APPROACH_MS = 520
+const RIDE_MS = 1000
+const SETTLE_MS = 380
 
 const ORDER = Object.fromEntries(COLUMNS.map((c, i) => [c, i])) as Record<ColumnId, number>
 
@@ -88,7 +88,7 @@ export function useMoveQueue(trueCards: BoardCard[]) {
       })
     }
 
-    const poll = window.setInterval(next, 150)
+    const poll = window.setInterval(next, 200)
     next()
     return () => {
       cancelled = true

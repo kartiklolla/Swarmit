@@ -102,7 +102,10 @@ export function AgentCard({ card, lifted, onSelect, children }: AgentCardProps) 
     <motion.div
       layout
       layoutId={card.id}
-      transition={{ type: "spring", stiffness: 380, damping: 34 }}
+      transition={{
+        layout: { duration: 0.95, ease: [0.32, 0.72, 0.28, 1] },
+        scale: { duration: 0.3, ease: "easeOut" },
+      }}
       animate={lifted ? { scale: 1.03, zIndex: 30 } : { scale: 1, zIndex: 1 }}
       className={cn("relative rounded-xl", lifted && "shadow-[0_18px_34px_-14px_rgba(0,0,0,.7)]")}
     >

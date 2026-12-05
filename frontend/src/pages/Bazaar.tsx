@@ -108,8 +108,8 @@ export default function Bazaar() {
     if (move) return
     const p = columnPoint(activeColumn)
     if (!p) return
-    const a = animate(mx, p.x, { type: "spring", stiffness: 120, damping: 20 })
-    const b = animate(my, p.y, { type: "spring", stiffness: 120, damping: 20 })
+    const a = animate(mx, p.x, { type: "spring", stiffness: 55, damping: 18 })
+    const b = animate(my, p.y, { type: "spring", stiffness: 55, damping: 18 })
     return () => {
       a.stop()
       b.stop()
@@ -121,8 +121,8 @@ export default function Bazaar() {
     if (move.phase === "approach") {
       const p = cardPoint(move.id)
       if (!p) return
-      const a = animate(mx, p.x, { type: "spring", stiffness: 260, damping: 24 })
-      const b = animate(my, p.y, { type: "spring", stiffness: 260, damping: 24 })
+      const a = animate(mx, p.x, { type: "spring", stiffness: 90, damping: 18 })
+      const b = animate(my, p.y, { type: "spring", stiffness: 90, damping: 18 })
       return () => {
         a.stop()
         b.stop()
@@ -183,6 +183,7 @@ export default function Bazaar() {
       <div className="flex min-h-0 flex-1">
         <WhyPanel
           investigation={live.investigation}
+          agents={agents}
           events={live.events}
           focused={focused}
           collapsed={collapsed}

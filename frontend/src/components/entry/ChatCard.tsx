@@ -31,25 +31,26 @@ interface ChatCardProps {
   example: string
   value: string
   onChange: (v: string) => void
+  onUseExample: () => void
   onSubmit: () => void
   busy: boolean
 }
 
-export function ChatCard({ example, value, onChange, onSubmit, busy }: ChatCardProps) {
+export function ChatCard({ example, value, onChange, onUseExample, onSubmit, busy }: ChatCardProps) {
   const [statusIndex, setStatusIndex] = useState(0)
-  const [elapsed, setElapsed] = useState(0)
   const inputRef = useRef<HTMLInputElement>(null)
   const typed = useTypewriter(example, Boolean(example))
+  const complete = example.length > 0 && typed.length === example.length
 
   useEffect(() => {
     const id = window.setInterval(() => setStatusIndex((i) => (i + 1) % STATUSES.length), 2800)
     return () => window.clearInterval(id)
   }, [])
 
-  useEffect(() => {
-    const id = window.setInterval(() => setElapsed((s) => s + 1), 1000)
-    return () => window.clearInterval(id)
-  }, [])
+  const useExample = () => {
+    onUseExample()
+    inputRef.current?.focus()
+  }
 
   return (
     <motion.div
@@ -64,36 +65,43 @@ export function ChatCard({ example, value, onChange, onSubmit, busy }: ChatCardP
         </span>
         <div className="flex min-w-0 flex-col gap-0.5 pt-0.5">
           <span className="text-[0.9375rem] font-semibold tracking-tight">Orchestrator</span>
-          <div className="flex items-baseline gap-2 text-[0.8125rem]">
-            <AnimatePresence mode="wait">
-              <motion.span
-                key={statusIndex}
-                initial={{ opacity: 0, y: 5 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -5 }}
-                transition={{ duration: 0.28 }}
-                className="shimmer-text"
-              >
-                {STATUSES[statusIndex]}
-              </motion.span>
-            </AnimatePresence>
-            <span className="num text-[0.75rem] text-white/35">{elapsed}s</span>
-          </div>
+          <AnimatePresence mode="wait">
+            <motion.span
+              key={statusIndex}
+              initial={{ opacity: 0, y: 5 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -5 }}
+              transition={{ duration: 0.28 }}
+              className="shimmer-text text-[0.8125rem]"
+            >
+              {STATUSES[statusIndex]}
+            </motion.span>
+          </AnimatePresence>
         </div>
       </div>
 
       <div className="flex min-h-[4.5rem] justify-end">
         <AnimatePresence>
           {typed && (
-            <motion.p
+            <motion.button
+              type="button"
+              onClick={useExample}
               initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.3 }}
-              className="max-w-[88%] rounded-[1.25rem] rounded-br-md bg-white/8 px-4 py-3 text-[0.875rem] leading-relaxed text-white/80"
+              title="Use this prompt"
+              className="group max-w-[88%] cursor-pointer rounded-[1.25rem] rounded-br-md bg-white/8 px-4 py-3 text-left text-[0.875rem] leading-relaxed text-white/80 transition-colors hover:bg-white/12 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
             >
               {typed}
-              <span className="ml-0.5 inline-block h-[1em] w-px translate-y-[0.15em] animate-pulse bg-white/60" />
-            </motion.p>
+              {!complete && (
+                <span className="ml-0.5 inline-block h-[1em] w-px translate-y-[0.15em] animate-pulse bg-white/60" />
+              )}
+              {complete && (
+                <span className="mt-1.5 block text-[0.6875rem] text-white/35 transition-colors group-hover:text-brand">
+                  Click to use this prompt
+                </span>
+              )}
+            </motion.button>
           )}
         </AnimatePresence>
       </div>

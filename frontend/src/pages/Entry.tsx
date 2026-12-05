@@ -1,9 +1,8 @@
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { motion } from "motion/react"
 import { AGENTS_FALLBACK, APP_TAGLINE, INCIDENTS_INVESTIGATED, LEVELS_PER_AGENT } from "@/brand"
 import { ChatCard } from "@/components/entry/ChatCard"
-import { Marquee } from "@/components/entry/Marquee"
 import { Navbar } from "@/components/entry/Navbar"
 import { Stats } from "@/components/entry/Stats"
 import { api, reportError } from "@/lib/api"
@@ -55,14 +54,6 @@ export default function Entry() {
       cancelled = true
     }
   }, [])
-
-  const examples = useMemo(() => {
-    const all = Object.entries(info?.example_objectives ?? FALLBACK_EXAMPLES)
-    const seen = new Set<string>()
-    return all
-      .filter(([, text]) => (seen.has(text) ? false : (seen.add(text), true)))
-      .map(([, text]) => text)
-  }, [info])
 
   const s1 = info?.example_objectives?.S1 ?? FALLBACK_EXAMPLES.S1
 
@@ -135,9 +126,15 @@ export default function Entry() {
           />
         </div>
 
-        <ChatCard example={s1} value={value} onChange={setValue} onSubmit={submit} busy={busy} />
+        <ChatCard
+          example={s1}
+          value={value}
+          onChange={setValue}
+          onUseExample={() => setValue(s1)}
+          onSubmit={submit}
+          busy={busy}
+        />
       </main>
-      <Marquee items={examples} onPick={setValue} />
     </div>
   )
 }

@@ -183,10 +183,16 @@ export function deriveBoard(
 export function cardVisualState(card: BoardCard) {
   if (card.kind === "gap") return "gap" as const
   if (card.quarantined) return "quarantined" as const
-  if (card.nodeState === "FAILED") return "failed" as const
-  if (card.nodeState === "DONE") return "done" as const
-  if (card.nodeState === "WAITING_HUMAN") return "waiting" as const
-  if (card.nodeState === "RUNNING") return "running" as const
-  if (card.nodeState === "PENDING") return "picked" as const
-  return "idle" as const
+  switch (card.column) {
+    case "picked":
+      return "picked" as const
+    case "working":
+      return "running" as const
+    case "needs":
+      return "waiting" as const
+    case "done":
+      return card.nodeState === "FAILED" ? ("failed" as const) : ("done" as const)
+    default:
+      return "idle" as const
+  }
 }
