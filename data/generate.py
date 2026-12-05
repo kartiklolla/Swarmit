@@ -152,7 +152,8 @@ CONTRACTS = [
 
 def contracts():
     for id, ents, ts, text in CONTRACTS:
-        yield rec(id, "contracts", text, ents, ts=ts, contract_id=id.rsplit("-", 1)[0])
+        # vendor_id = the contracting party (first entity); contracts.get filters on it
+        yield rec(id, "contracts", text, ents, ts=ts, contract_id=id.rsplit("-", 1)[0], vendor_id=ents[0])
 
 
 # ── Data transfers (bulk, daily batches) ────────────────────────────────────

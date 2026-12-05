@@ -16,6 +16,7 @@ import yaml
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "code" / "src"))
 from swarm.contracts import AgentCard, Capability, EvidenceRecord  # noqa: E402
+from swarm.gateway.tools import scan_ms  # noqa: E402  (same latency rule as the gateway)
 
 DATA, EVAL = ROOT / "data", ROOT / "eval" / "expected_outcomes.yaml"
 
@@ -39,15 +40,6 @@ def eligible(card: dict, reg: dict) -> str | None:
     if not classes <= set(reg["access"]["grantable"]):
         return f"needs {sorted(classes - set(reg['access']['grantable']))}"
     return None
-
-
-def scan_ms(tool: dict, records: list[dict], window: tuple[date, date], field: str | None = None) -> int:
-    """Simulated latency rule from tools.yaml; the gateway must compute the same number."""
-    inside = [r for r in records if window[0] <= date.fromisoformat(r["ts"]) <= window[1]]
-    if field:
-        n = sum(field in r["fields"]["fields"] for r in inside)
-        return tool["base_ms"] + n * tool["indexed_per_record_ms"]
-    return tool["base_ms"] + len(inside) * tool["per_record_ms"]
 
 
 def checks(reg, ev, scen, expected):
@@ -141,10 +133,10 @@ def checks(reg, ev, scen, expected):
 
     # Timeout / slow agent (demo 1 passes, demo 4 aborts K, O passes)
     xfer, sla = tools["transfers.search"], cards["transferlog-k"]["levels"]["L1"]["sla_ms"]
-    k_demo1 = scan_ms(xfer, ev["transfers"], (as_of - timedelta(90), as_of - timedelta(1)))
-    year = tuple(date.fromisoformat(str(d)) for d in expected["S4"]["window"])
-    k_demo4 = scan_ms(xfer, ev["transfers"], year)
-    o_demo4 = scan_ms(xfer, ev["transfers"], year, field="dob")
+    k_demo1 = scan_ms(xfer, ev["transfers"], {"window": [as_of - timedelta(90), as_of - timedelta(1)]})
+    year = [str(d) for d in expected["S4"]["window"]]
+    k_demo4 = scan_ms(xfer, ev["transfers"], {"window": year})
+    o_demo4 = scan_ms(xfer, ev["transfers"], {"window": year, "fields": ["dob"]})
     yield ok("timeout: K fine on 90 days, aborted on 12 months; O within SLA",
              k_demo1 <= sla and k_demo4 > 2 * sla and o_demo4 <= sla,
              f"K90={k_demo1}ms K365={k_demo4}ms O365={o_demo4}ms SLA={sla}ms")

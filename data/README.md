@@ -18,7 +18,7 @@ python data/check.py      # schemas, foreign keys, every Challenge Overview elem
   `request_access`; `restricted-privileged` is never grantable.
 - Registry files are analytical inputs: they must not name scenario vendors or hint at outcomes
   (`check.py` enforces this, comments included). Answers live only in `eval/`.
-- Simulated latency is deterministic (`tools.yaml`); `check.py` computes it the same way the gateway must.
+- Simulated latency is deterministic (`tools.yaml`): one function, `swarm.gateway.tools.scan_ms`, used by both the gateway and `check.py`.
 - Seed scores are placeholders until the qualification runner (P1) exists.
 
 ## Registry (`data/registry/`)
@@ -56,7 +56,7 @@ Agents cite `text`; `fields` holds the structured values.
 |---|---|---|---|
 | `entities` (`vendors.get`) | 32 | internal | `name, type, aliases`, vendor `tier, service` |
 | `graph` (`graph.neighbors`) | 37 | internal | `src, relation, dst, status` |
-| `contracts` (`contracts.get`) | 19 | internal | `contract_id` (one row per clause) |
+| `contracts` (`contracts.get`) | 19 | internal | `contract_id`, `vendor_id` (the contracting party; one row per clause) |
 | `transfers` (`transfers.search`) | 1730 | internal | `feed_id, vendor_id, fields, unencrypted_fields, record_count, protocol` |
 | `assessments` (`assessments.get`) | 8 | internal | — |
 | `notices` (`notices.search`) | 6 | public | — |
