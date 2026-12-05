@@ -1,7 +1,11 @@
+import os
+import sys
 from datetime import date
 
 import pytest
-from p2_fakes import DEMO1, DEMO2, DEMO3, DEMO4, ENTITY_INDEX, PARAPHRASES
+
+sys.path.insert(0, os.path.dirname(__file__))   # p2_fakes sits next to the tests (no conftest.py)
+from p2_fakes import DEMO1, DEMO2, DEMO3, DEMO4, ENTITY_INDEX, PARAPHRASES  # noqa: E402
 
 from swarm.orchestrator.intake import extract_entities, parse_objective, parse_window
 from swarm.orchestrator.llm import MockLLM, NoLLM

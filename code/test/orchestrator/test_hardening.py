@@ -1,8 +1,13 @@
 """Fixes for the independent review (code-review + 3 reviewers). One test per finding, named after it."""
 import asyncio
+import os
+import sys
 
 import pytest
-from p2_fakes import DEMO1, DEMO2, DEMO3, DEMO4, default_result, grade_of
+
+sys.path.insert(0, os.path.dirname(__file__))   # p2_fakes sits next to the tests (no conftest.py)
+from p2_fakes import DEMO1, DEMO2, DEMO3, DEMO4, ask_access, default_result, grade_of  # noqa: E402
+from p2_fakes import audit, gateway, host, make_orch, market, world  # noqa: E402,F401 - fixtures
 
 from swarm.contracts import AgentResult, Grade, HumanRequest, RecoveryAction, Violation
 from swarm.orchestrator.llm import AliasingLLM, MockLLM
@@ -16,7 +21,7 @@ def _node(orch, inv, cap):
 
 
 def _asking(env, w):
-    w.last_gateway.request_access(f"G:{env.attempt_id}", "customers.lookup", "counts")
+    ask_access(env, w, "customers.lookup", "counts")
     return default_result(env, w)
 
 
@@ -71,7 +76,7 @@ async def test_agents_cannot_reach_orchestrator_only_gateway_calls(make_orch):
     inv = await orch.investigate(DEMO2, "analyst")
     await orch.wait(inv)
     agw = orch.swarms[inv].agent_gateway
-    for name in ("resolve_access", "revoke_all", "seal", "reveal", "tokenize"):
+    for name in ("resolve_access", "revoke_all", "seal", "reveal", "tokenize", "served", "violations"):
         assert not hasattr(agw, name), name
 
 
@@ -91,7 +96,7 @@ async def test_final_review_is_not_answerable_through_answer(make_orch):
 async def test_repeated_identical_access_request_opens_one_human_request(make_orch, world, audit, gateway):
     def twice(env, w):
         for _ in range(2):
-            w.last_gateway.request_access(f"G:{env.attempt_id}", "customers.lookup", "counts")
+            ask_access(env, w, "customers.lookup", "counts")
         return default_result(env, w)
     world.scripts["QuickCount"] = twice
     orch = make_orch(approval_timeout_s=5)

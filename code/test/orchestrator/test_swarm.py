@@ -1,5 +1,10 @@
 """Section 4: the happy path. Demo 1 forms a swarm, runs it in dependency order, and reaches IN_REVIEW."""
-from p2_fakes import DEMO1, DEMO4
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(__file__))   # p2_fakes sits next to the tests (no conftest.py)
+from p2_fakes import DEMO1, DEMO4  # noqa: E402
+from p2_fakes import audit, gateway, host, make_orch, market, world  # noqa: E402,F401 - fixtures
 
 
 async def _run(make_orch, text, **cfg):

@@ -15,12 +15,13 @@ to do (swap / retry / upgrade-with-human-approval / gap).
 from __future__ import annotations
 
 import asyncio
+import threading
 from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
 from typing import Callable
 
-from swarm.contracts import (LLM, AgentResult, Capability, DecisionRecord, Grade, HumanRequest, Listing,
-                             RecoveryAction, TaskEnvelope, Violation, canonical_json, sha256_hex)
+from swarm.contracts import (LLM, AgentCard, AgentResult, Capability, Denied, DecisionRecord, Grade, HumanRequest,
+                             Listing, RecoveryAction, TaskEnvelope, Violation, canonical_json, sha256_hex)
 from swarm.orchestrator import consolidator, vocab
 from swarm.orchestrator.blackboard import Blackboard
 from swarm.orchestrator.deps import OrchestratorConfig, OrchestratorDeps
@@ -235,6 +236,7 @@ class Swarm:
 
             kill_s = self.config.safety_kill_l3_s if spec.kind == "llm" else self.config.safety_kill_s
             res, err = None, None
+            self.agent_gateway._issue(env, card)
             try:
                 res = await asyncio.wait_for(self.deps.host.run(card, env, self.agent_gateway), timeout=kill_s)
             except asyncio.TimeoutError:
@@ -246,6 +248,8 @@ class Swarm:
                 err = "agent host cancelled the attempt"
             except Exception as e:  # noqa: BLE001 - a crashing agent is a normal event here
                 err = f"{type(e).__name__}: {e}"
+            finally:
+                self.agent_gateway._retire(env.attempt_id)  # a lingering agent can't use this grant any more
 
             served = gw.served(env.attempt_id)
             if res is None and served:
@@ -264,7 +268,7 @@ class Swarm:
             else:
                 self.emit("result_received", {"attempt_id": env.attempt_id, "agent_id": listing[0],
                                               "status": "crashed", "error": err})
-            violations = self._violations(env.attempt_id, grade)
+            violations = self._violations(env.attempt_id, listing, grade)
             ok = res is not None and res.status != "failed" and not violations and passes(grade, self.config.pass_q)
             n.history.append({"listing": listing, "grade": grade, "violations": violations,
                               "event": "attempt" if res is not None else "crash", "attempt_id": env.attempt_id})
@@ -279,14 +283,18 @@ class Swarm:
             action = mp.on_failure(listing, grade, violations, n.history)
             listing = await self._recover(n, listing, grade, violations, action)
 
-    def _violations(self, attempt_id: str, grade: Grade | None) -> list[Violation]:
-        """Gateway strikes plus validator strikes (Grade.violations, once P1's contracts PR adds it), de-duplicated."""
+    def _violations(self, attempt_id: str, listing: Listing, grade: Grade | None) -> list[Violation]:
+        """Gateway strikes plus validator strikes (P1's Grade.violations), de-duplicated.
+        P1's grade() doesn't know which agent ran, so its violations come with agent_id="" (issue #5 follow-up):
+        fill in this attempt's agent and attempt ID so history, outcomes and logs name the right agent."""
         seen, out = set(), []
         for v in [*self.deps.gateway.violations(attempt_id), *(getattr(grade, "violations", None) or [])]:
             key = (v.kind, v.detail)
             if key not in seen:
                 seen.add(key)
-                out.append(v)
+                fill = {k: val for k, val in (("agent_id", listing[0]), ("attempt_id", attempt_id))
+                        if not getattr(v, k, "")}
+                out.append(v.model_copy(update=fill) if fill else v)
         return out
 
     def _ctx(self) -> dict:
@@ -685,28 +693,65 @@ class Swarm:
 
 
 class SwarmGateway:
-    """The gateway as agents see it: only the Protocol calls an agent needs. request_access also reaches a human
-    via this swarm. Orchestrator-only calls (resolve_access, revoke_all, seal, reveal, tokenize) are not exposed."""
+    """The gateway P2 hands the agent host (`AgentHost.run(card, env, gateway)`).
+
+    P4's review of issue #3: an agent must not write its own grant, and must not read evidence served to other
+    agents. So this wrapper exposes only four calls, and checks each one:
+      - open_grant: only for the exact envelope and card P2 issued, while that attempt is still running.
+        Asking twice gives the same grant back. The grant is always opened from P2's own copy of the envelope.
+      - call / llm / request_access: only with a grant opened here, while its attempt is still running.
+    served, violations and the orchestrator-only calls (resolve_access, revoke_all, seal, reveal, tokenize) are
+    not exposed; P2 reads served/violations from the real gateway itself when grading.
+    Refusals raise `Denied`, as P4's gateway does, so the host treats them like any other gateway denial.
+    May be called from a host worker thread, hence the lock."""
 
     def __init__(self, inner, swarm: "Swarm"):
         self._inner, self._swarm = inner, swarm
+        self._lock = threading.Lock()
+        self._issued: dict[str, tuple[TaskEnvelope, AgentCard]] = {}   # attempt_id -> what P2 sent the host
+        self._grant_of: dict[str, str] = {}                              # attempt_id -> grant_id
+        self._live: set[str] = set()                                     # grant_ids of running attempts
+
+    # Swarm-side bookkeeping (not part of the gateway interface).
+    def _issue(self, env: TaskEnvelope, card: AgentCard) -> None:
+        with self._lock:
+            self._issued[env.attempt_id] = (env, card)
+
+    def _retire(self, attempt_id: str) -> None:
+        with self._lock:
+            self._issued.pop(attempt_id, None)
+            self._live.discard(self._grant_of.pop(attempt_id, None))
+
+    def _check(self, grant_id: str) -> None:
+        with self._lock:
+            if grant_id not in self._live:
+                raise Denied("grant is not open for a running attempt of this swarm")
 
     def open_grant(self, env, card):
-        return self._inner.open_grant(env, card)
+        attempt_id = getattr(env, "attempt_id", None)
+        with self._lock:
+            issued = self._issued.get(attempt_id)
+            if issued is None:
+                raise Denied("no running attempt for this envelope")
+            if env != issued[0] or card != issued[1]:
+                raise Denied("envelope or card differs from what the orchestrator issued for this attempt")
+            if attempt_id in self._grant_of:
+                return self._grant_of[attempt_id]
+            gid = self._inner.open_grant(*issued)
+            self._grant_of[attempt_id] = gid
+            self._live.add(gid)
+            return gid
 
     def call(self, grant_id, tool, args):
+        self._check(grant_id)
         return self._inner.call(grant_id, tool, args)
 
     def llm(self, grant_id, messages, schema):
+        self._check(grant_id)
         return self._inner.llm(grant_id, messages, schema)
 
-    def served(self, attempt_id):
-        return self._inner.served(attempt_id)
-
-    def violations(self, attempt_id):
-        return self._inner.violations(attempt_id)
-
     def request_access(self, grant_id, resource, reason) -> HumanRequest:
+        self._check(grant_id)
         req = self._inner.request_access(grant_id, resource, reason)
         self._swarm.open_access_request(req)
         return req

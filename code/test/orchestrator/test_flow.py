@@ -1,8 +1,13 @@
 """Section 7: review, dissolution, child swarm, consistency, audit coverage. The P2 acceptance gate."""
+import os
+import sys
 from typing import get_args
 
 import pytest
-from p2_fakes import DEMO1, DEMO4
+
+sys.path.insert(0, os.path.dirname(__file__))   # p2_fakes sits next to the tests (no conftest.py)
+from p2_fakes import DEMO1, DEMO4  # noqa: E402
+from p2_fakes import audit, gateway, host, make_orch, market, world  # noqa: E402,F401 - fixtures
 
 from swarm.contracts import AUDIT_COVERAGE, EventType
 from swarm.orchestrator.swarm import ReviewError

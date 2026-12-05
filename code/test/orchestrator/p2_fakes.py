@@ -1,4 +1,5 @@
 """P2's own fakes of the other parts' Protocols (PLAN §11.1 rule 4: no shared conftest, own fakes only).
+It also holds P2's pytest fixtures (the end of the file says why there is no conftest.py).
 
 One `World` object holds the shared state the fakes need to agree on: which agent ran which attempt, what
 evidence each attempt was served, and which violations the gateway recorded. Tests script behaviour per
@@ -12,6 +13,8 @@ import asyncio
 import inspect
 from dataclasses import dataclass, field
 from typing import Callable
+
+import pytest
 
 from swarm.orchestrator.vocab import DEFAULT_DOMAIN
 
@@ -102,6 +105,7 @@ class World:
     violations: dict[str, list[Violation]] = field(default_factory=dict)   # attempt_id -> violations
     scripts: dict[str, Callable] = field(default_factory=dict)             # agent_id -> fn(env, world)
     grades: dict[tuple[str, str], list[Grade]] = field(default_factory=dict)  # (agent, level) -> queue
+    handed: dict[str, tuple] = field(default_factory=dict)  # attempt_id -> (gateway, card) the host was given
 
     def serve(self, attempt_id: str, evidence_id: str, text: str) -> Citation:
         """Record a tool call the way P4's Gateway.served() reports it, and return a matching citation."""
@@ -297,11 +301,23 @@ class FakeHost:
         self.envelopes.append(env)
         self.world.runs[env.attempt_id] = (card.agent_id, env.level)
         self.world.last_gateway, self.world.last_card = gateway, card   # scripts that call the gateway use these
+        self.world.handed[env.attempt_id] = (gateway, card)
         fn = self.world.scripts.get(card.agent_id) or default_result
         out = fn(env, self.world)
         if inspect.isawaitable(out):
             out = await out
         return out
+
+
+def open_grant(env: TaskEnvelope, world: World) -> str:
+    """What a real host does first (issue #4 item 1): open the grant through the gateway P2 handed it."""
+    gateway, card = world.handed[env.attempt_id]
+    return gateway.open_grant(env, card)
+
+
+def ask_access(env: TaskEnvelope, world: World, resource: str, reason: str) -> HumanRequest:
+    """An agent asking for more access, through the gateway its host was handed."""
+    return world.handed[env.attempt_id][0].request_access(open_grant(env, world), resource, reason)
 
 
 def claim(world: World, env: TaskEnvelope, n: int, subject: str, predicate: str, value: str | None,
@@ -468,3 +484,47 @@ def planner_responder(messages, schema):
 def MockLLMPlanner():
     from swarm.orchestrator.llm import MockLLM
     return MockLLM(planner_responder)
+
+
+# ── Fixtures ────────────────────────────────────────────────────────────────
+# Kept here, not in a conftest.py: under --import-mode=importlib, a conftest under code/ registers the repo's
+# code/ folder as a package named `code`, which hides the stdlib `code` module that pytest's pdb needs (a direct
+# `pytest code/test/orchestrator` run crashed on Python 3.13; issue #5 follow-up). Each test file imports the
+# fixtures it uses, plus the ones those depend on.
+
+@pytest.fixture
+def world():
+    return World()
+
+
+@pytest.fixture
+def market(world):
+    return FakeMarketplace(world)
+
+
+@pytest.fixture
+def audit():
+    return FakeAudit()
+
+
+@pytest.fixture
+def gateway(world):
+    return FakeGateway(world)
+
+
+@pytest.fixture
+def host(world):
+    return FakeHost(world)
+
+
+@pytest.fixture
+def make_orch(market, audit, host, gateway):
+    """make_orch(llm=..., **config) -> Orchestrator wired to the fakes."""
+    from swarm.orchestrator import Orchestrator, OrchestratorConfig, OrchestratorDeps
+
+    def _make(llm="mock", **cfg):
+        deps = OrchestratorDeps(marketplace=market, audit=audit, host=host, gateway=gateway, cards=make_card,
+                                llm=MockLLMPlanner() if llm == "mock" else llm, entity_index=ENTITY_INDEX)
+        cfg.setdefault("approval_timeout_s", 1.0)
+        return Orchestrator(deps, OrchestratorConfig(**cfg))
+    return _make
