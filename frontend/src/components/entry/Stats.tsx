@@ -27,8 +27,8 @@ function useCountUp(to: number, duration = 1100, delay = 0) {
 function Stat({ value, label, delay }: { value: number; label: string; delay: number }) {
   const shown = useCountUp(value, 1100, delay)
   return (
-    <div className="flex flex-col gap-1.5 pr-9 pl-0 first:pl-0">
-      <span className="display text-[2.75rem] leading-none">{shown}</span>
+    <div className="flex flex-col gap-1.5 pr-7 pl-0 first:pl-0">
+      <span className="display text-[2.25rem] leading-none">{shown}</span>
       <span className="text-[0.8125rem] text-muted-foreground">{label}</span>
     </div>
   )
@@ -52,7 +52,7 @@ export function Stats({ agents, levels, incidents }: { agents: number; levels: n
           key={item.label}
           className="flex items-stretch"
         >
-          {i > 0 && <div className="mr-9 w-px bg-border" />}
+          {i > 0 && <div className="mr-7 w-px bg-border" />}
           <Stat value={item.value} label={item.label} delay={820 + i * 110} />
         </div>
       ))}

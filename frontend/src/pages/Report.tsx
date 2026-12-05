@@ -41,14 +41,13 @@ export default function Report() {
   const hasFinalReview = (investigation?.open_requests ?? []).some((r) => r.kind === "final_review")
   const canDecide = investigation?.state === "IN_REVIEW" && hasFinalReview
 
-  async function decide(decision: Decision, note?: string) {
+  async function decide(decision: Decision) {
     if (!id || !investigation) return
     setBusy(decision)
     try {
       const res = await live.review(id, {
         decision,
         by: reviewer,
-        note,
         insight_hash: investigation.insight_hash,
       })
       if (decision === "further" && res.child_id) {

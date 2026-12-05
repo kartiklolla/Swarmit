@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
-  Handle, Position, ReactFlow, type Edge, type Node, type NodeProps,
+  Handle, Position, ReactFlow, type Edge, type Node, type NodeProps, type ReactFlowInstance,
 } from "@xyflow/react"
 import { CheckIcon, SparklesIcon } from "lucide-react"
 import { Mascot } from "@/components/Mascot"
@@ -153,20 +153,58 @@ export function FlowGraph({
   )
   const [hovered, setHovered] = useState<string | null>(null)
   const [revealed, setRevealed] = useState(() => (reduceMotion() ? Infinity : -1))
+  const revealedRef = useRef(revealed)
+  revealedRef.current = revealed
 
   const maxDepth = useMemo(() => Math.max(0, ...built.map((n) => n.data.depth)), [built])
 
+  /** A one-row swarm should not sit in a 560px box. */
+  const height = useMemo(() => {
+    const perLayer = new Map<number, number>()
+    for (const n of built) perLayer.set(n.data.depth, (perLayer.get(n.data.depth) ?? 0) + 1)
+    const rows = Math.max(1, ...perLayer.values())
+    return Math.min(560, Math.max(280, rows * 152 + 110))
+  }, [built])
+
   useEffect(() => {
-    if (revealed === Infinity || !maxDepth) return
-    let d = -1
+    const t = window.setTimeout(() => flow.current?.fitView({ padding: 0.15 }), 60)
+    return () => window.clearTimeout(t)
+  }, [built.length])
+
+  // Monotonic: a live report keeps streaming, and a graph that grows must not
+  // restart the reveal and blank out the nodes already on screen.
+  useEffect(() => {
+    if (revealedRef.current === Infinity || !maxDepth) return
+    if (revealedRef.current >= maxDepth) return
+    let d = revealedRef.current
     const id = window.setInterval(() => {
       d += 1
       setRevealed(d)
-      if (d > maxDepth) window.clearInterval(id)
+      if (d >= maxDepth) window.clearInterval(id)
     }, 90)
     return () => window.clearInterval(id)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [maxDepth])
+
+  const wrapRef = useRef<HTMLDivElement>(null)
+  const flow = useRef<ReactFlowInstance<Node<FlowNodeData>, Edge> | null>(null)
+
+  // The page is still laying out when React Flow first measures, so fitView can land
+  // on a stale size and park the graph off-screen until a reload. Re-fit on resize.
+  useEffect(() => {
+    const el = wrapRef.current
+    if (!el) return
+    let raf = 0
+    const refit = () => {
+      cancelAnimationFrame(raf)
+      raf = requestAnimationFrame(() => flow.current?.fitView({ padding: 0.15 }))
+    }
+    const ro = new ResizeObserver(refit)
+    ro.observe(el)
+    return () => {
+      ro.disconnect()
+      cancelAnimationFrame(raf)
+    }
+  }, [])
 
   const connected = useCallback(
     (edgeSource: string, edgeTarget: string) =>
@@ -237,8 +275,16 @@ export function FlowGraph({
         <h2 className="text-[0.9375rem] font-semibold tracking-tight">How the swarm worked</h2>
         <span className="num text-[0.75rem] text-muted-foreground">{summary}</span>
       </div>
-      <div className="h-[560px] w-full overflow-hidden rounded-2xl border border-border bg-background">
+      <div
+        ref={wrapRef}
+        style={{ height }}
+        className="w-full overflow-hidden rounded-2xl border border-border bg-background transition-[height] duration-300"
+      >
         <ReactFlow
+          onInit={(inst) => {
+            flow.current = inst
+            inst.fitView({ padding: 0.15 })
+          }}
           nodes={nodes}
           edges={edges}
           nodeTypes={nodeTypes}

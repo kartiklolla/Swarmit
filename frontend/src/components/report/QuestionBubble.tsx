@@ -16,8 +16,9 @@ export function QuestionBubble({
 
   const objective = investigation.objective ?? ""
   const idx = investigation.parent_id ? objective.indexOf(MARKER) : -1
-  const quoted = idx > 0 ? objective.slice(0, idx) : null
-  const message = idx > 0 ? objective.slice(idx + MARKER.length) : objective
+  const note = idx > 0 ? objective.slice(idx + MARKER.length).trim() : ""
+  const quoted = idx > 0 && note ? objective.slice(0, idx) : null
+  const message = note || (idx > 0 ? objective.slice(0, idx) : objective)
 
   return (
     <motion.div

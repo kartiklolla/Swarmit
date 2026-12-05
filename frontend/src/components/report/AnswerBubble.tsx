@@ -159,7 +159,7 @@ export function AnswerBubble({
       initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.4, delay: 0.1, ease: [0.22, 1, 0.36, 1] }}
-      className="flex max-w-[82%] items-start gap-3 self-end"
+      className="flex w-full max-w-[82%] items-start gap-3 self-end"
     >
       <div className="min-w-0 flex-1 rounded-xl rounded-tr-[4px] border border-brand/20 bg-brand/10 px-4 py-3">
         <div className="flex items-center gap-2">
