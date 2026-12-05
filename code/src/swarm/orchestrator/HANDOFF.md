@@ -20,10 +20,10 @@ Run the tests: `.venv/bin/python -m pytest -q` (venv at the repo root, gitignore
 | 9 | Fixes from the independent review (/code-review + 3 reviewer agents) | ✅ committed |
 | 10 | Fixes from the second /code-review (4 commits) | ✅ committed |
 | 11 | Follow-ups from the team's comments on #3 (P4) and #5 (P1) | ✅ merged (PR #9) |
-| 12 | #11 contradictions, #13 consistency-check rerun, real-parts flow test | ✅ built, tested |
+| 12 | #11 contradictions, #13 consistency-check rerun, real-parts flow test | ✅ merged (PR #14, #15) |
 
 The orchestrator part is feature-complete against PLAN §11.2. What remains is integration (app.py, with the team).
-Tests: 455 in the whole repo (177 of them P2's), stable over repeated runs.
+Tests: 460 in the whole repo (178 of them P2's), stable over repeated runs.
 
 **P2 "done when" (PLAN §11.2)**: each gets a `test_done_*` test, so `pytest -k done` lists them:
 1. demo-1-shaped flow reaches DISSOLVED (§7) · 2. an upgrade waits and is denied on timeout (§5) ·
@@ -128,8 +128,9 @@ Nothing in P4's push touches our folders or contracts.py. Things to wire or adju
     (yes) vs `unencrypted_transfer` on the same subject. Reported as predicate `"A vs B"`.
   - Real demo 1: 5 contradictions (4 bogus, the encryption one missing) → exactly 2; confidence 0.696 → 0.812.
   - The fakes now use P3's real predicates for the demo-1 claims.
-  - Known: if Challenge runs at L2 and *refutes* the attestation, it moves to "unsupported" and the pair is
-    no longer listed as a contradiction (Challenge's own `attestation_contradicted` finding shows it instead).
+  - P3 has the same rule in `swarm.agents.vocab` (Challenge uses it) and now marks a contradicted attestation
+    `contested`, not `refuted`, so it stays in the insight as a contradiction. We keep our own copy (no runtime
+    import of P3's code); `test_real_parts.test_p2_and_p3_contradiction_rules_agree` keeps the two identical.
 - **#13, demo 1b moved the scores.** We chose option 1: `investigate(..., consistency_check=True)`. The run,
   review and audit are unchanged, but `settle()` is not called; `swarm_dissolved` has `score_changes: []` and
   `settlement: "skipped: consistency check"`. No P1 change needed. Trust strikes still apply (P1 does them in
