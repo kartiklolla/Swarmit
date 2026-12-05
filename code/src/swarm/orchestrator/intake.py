@@ -61,6 +61,13 @@ def parse_window(text: str, asof: str = vocab.DEFAULT_ASOF) -> dict:
             "days": days}
 
 
+def in_domain(text: str, entity_index: dict[str, str]) -> bool:
+    """Deterministic guard: a known entity, a requested-output rule, or a vendor-risk term (vocab.DOMAIN_PATTERNS)."""
+    patterns = [*vocab.DOMAIN_PATTERNS, *vocab.DISCOVERY_PATTERNS,
+                *(p for ps in vocab.OUTPUT_PATTERNS.values() for p in ps)]
+    return bool(extract_entities(text, entity_index)) or any(p.search(text) for p in patterns)
+
+
 def match_outputs(text: str) -> list[str]:
     return sorted(o for o, pats in vocab.OUTPUT_PATTERNS.items() if any(p.search(text) for p in pats))
 

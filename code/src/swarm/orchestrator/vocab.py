@@ -50,6 +50,14 @@ DISCOVERY_PATTERNS = [re.compile(p, re.I) for p in
                       (r"\bany (other )?(vendor|third[- ]part|supplier)", r"\bwhich (other )?vendors\b",
                        r"\ball (of our )?vendors\b", r"\bwho else\b")]
 
+# Domain guard: an objective that names no known entity must at least talk about vendor risk, else it is refused
+# before any swarm forms ("What is the weather in Paris?"). Together with OUTPUT_PATTERNS and DISCOVERY_PATTERNS.
+DOMAIN_KEYWORDS = [r"\bvendors?\b", r"\bsuppliers?\b", r"\bthird[- ]part", r"\bfourth[- ]part", r"\bcontract",
+                   r"\bclauses?\b", r"\bbreach", r"\bincident", r"\brisk", r"\bpolic(y|ies)\b", r"\bsoc ?2\b",
+                   r"\bassurance\b", r"\battest", r"\bencrypt", r"\btransfers?\b", r"\bfeeds?\b", r"\bcustomers?\b",
+                   r"\bpersonal data\b", r"\bpii\b", r"\bregulat", r"\baudit", r"\bnotif", r"\bpci\b"]
+DOMAIN_PATTERNS = [re.compile(p, re.I) for p in DOMAIN_KEYWORDS]
+
 # ── Types the orchestrator itself puts on the blackboard ────────────────────
 
 SEED_TYPES = ("entity_set", "objective_spec", "time_window")

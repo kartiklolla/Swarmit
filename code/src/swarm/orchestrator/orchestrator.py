@@ -12,12 +12,17 @@ import uuid
 from swarm.contracts import HumanRequest
 from swarm.orchestrator.consolidator import render_markdown
 from swarm.orchestrator.deps import OrchestratorConfig, OrchestratorDeps
+from swarm.orchestrator.intake import in_domain
 from swarm.orchestrator.llm import AliasingLLM
 from swarm.orchestrator.models import SwarmState
 from swarm.orchestrator.planner import Planner
 from swarm.orchestrator.swarm import Swarm
 
 SETTLED = (SwarmState.IN_REVIEW, SwarmState.DISSOLVED, SwarmState.HALTED)
+
+
+class OutOfDomain(ValueError):
+    """The objective is not a third-party risk question; no swarm was formed."""
 
 
 class Orchestrator:
@@ -36,8 +41,13 @@ class Orchestrator:
         """consistency_check=True marks a rerun the requester makes only to show the same objective gives the same
         swarm and decision hash (demo 1b). It runs and is reviewed as usual, but competence is not settled at
         dissolution, so the rerun doesn't move the scores later demos show (issue #13). Trust strikes still apply:
-        P1 applies those in on_failure, during the run."""
-        inv = f"INV-{uuid.uuid4().hex[:12]}"     # unique across restarts (the audit DB persists); hashes exclude it
+        P1 applies those in on_failure, during the run.
+        Raises OutOfDomain, before any swarm forms, for an objective unrelated to vendor risk (a child investigation
+        extends an accepted one, so it is not re-checked)."""
+        if parent_id is None and not in_domain(objective, self.deps.entity_index):
+            raise OutOfDomain("this marketplace answers third-party (vendor) risk questions only: name a vendor or "
+                              "ask about contracts, incidents, data shared with vendors, policies or controls")
+        inv = f"INV-{uuid.uuid4().hex[:12]}"    # unique across restarts (the audit DB persists); hashes exclude it
         root = self.swarms[parent_id].root_id if parent_id else inv
         tokenized = self.deps.tokenize(objective, root) if self.deps.tokenize else objective
         sw = Swarm(inv, objective, tokenized, requester, self.deps, self.config, self.planner, llm=self.llm,

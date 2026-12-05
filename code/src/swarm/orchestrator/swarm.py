@@ -364,7 +364,8 @@ class Swarm:
         self.emit("agent_released", {"task_id": n.task_id, "agent_id": listing[0], "level": listing[1],
                                      "capability": n.capability, "reason": "task complete"})
         if not n.is_post_stage:
-            self._detect_needs(n, listing[0], set(res.artifacts))
+            # only a non-empty artifact reveals a need: an empty vendor_ref list means "no subcontractor named"
+            self._detect_needs(n, listing[0], {t for t, items in res.artifacts.items() if items})
             self._mark_dirty(n)
         if n.stale:           # an input changed while it ran: keep this answer for now, run it again
             n.stale = False

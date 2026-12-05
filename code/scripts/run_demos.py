@@ -16,6 +16,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "code" / "src"))
 
 from swarm.app import build, load_env  # noqa: E402  (the same wiring as the HTTP API)
+from swarm.orchestrator.orchestrator import OutOfDomain  # noqa: E402
 
 
 async def run(scenarios: list[str]) -> None:
@@ -27,7 +28,12 @@ async def run(scenarios: list[str]) -> None:
     for sid in scenarios:
         t0, calls0 = time.time(), llm.live_calls
         objective = settings["scenarios"].get(sid, sid)  # a scenario ID, or the prompt itself
-        inv = await orch.investigate(objective, settings["requester"])
+        try:
+            # S1B is demo 1b, the consistency rerun: same swarm and hash, scores not settled (#13)
+            inv = await orch.investigate(objective, settings["requester"], consistency_check=sid == "S1B")
+        except OutOfDomain as e:
+            print(f"\n== {sid!r}: refused: {e}")
+            continue
         while orch.get(inv)["state"] not in ("IN_REVIEW", "HALTED", "DISSOLVED"):
             for r in orch.open_requests(inv):
                 if r.kind != "final_review":

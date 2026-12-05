@@ -6,7 +6,7 @@ Endpoints:
     GET  /api/info (and / for now)            service info: domain, demo users, example objectives
     GET  /health                              liveness (Docker HEALTHCHECK)
     POST /api/investigations                  {"objective": str, "requester"?: str, "consistency_check"?: bool}
-                                              -> {"investigation_id"}
+                                              -> {"investigation_id"}; 422 if not a vendor-risk question
     GET  /api/investigations/{id}             state, plan, nodes, open human requests, insight, hashes
     GET  /api/investigations/{id}/events      audit events as Server-Sent Events (resume with Last-Event-ID)
     POST /api/requests/{request_id}           {"decision": "approve"|"deny", "by": str}  upgrades and data access
@@ -24,6 +24,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Literal
 
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
@@ -35,7 +36,7 @@ from swarm.marketplace import AuditLedger, MarketplaceService, Registry
 from swarm.orchestrator import registry as data
 from swarm.orchestrator.deps import OrchestratorConfig, OrchestratorDeps
 from swarm.orchestrator.llm import LLMClient
-from swarm.orchestrator.orchestrator import Orchestrator
+from swarm.orchestrator.orchestrator import Orchestrator, OutOfDomain
 from swarm.orchestrator.swarm import ReviewError
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -62,7 +63,9 @@ def llm_from_env() -> LLMClient:
 def build(llm=FROM_ENV) -> SimpleNamespace:
     """The real parts, wired once (P1's wiring from issue #5). `llm=None` runs without a model."""
     llm = llm_from_env() if llm == FROM_ENV else llm
-    ledger = AuditLedger()  # ponytail: in memory, so DB_PATH is unused until P1's ledger can persist
+    # Checkpoints are Ed25519-signed with a key made at start-up (PLAN §8). ponytail: in memory, so DB_PATH is
+    # unused until P1's ledger can persist.
+    ledger = AuditLedger(signer=Ed25519PrivateKey.generate())
     market = MarketplaceService(Registry.from_registry_dir(ROOT / "data" / "registry"), ledger)
     gateway = Gateway(ledger, llm=llm)  # the gateway holds the model for L3 agents (issue #10)
     settings = data.load_settings()
@@ -119,8 +122,11 @@ def create_app(llm=FROM_ENV) -> FastAPI:
 
     @app.post("/api/investigations", status_code=201)
     async def investigate(body: NewInvestigation):
-        inv = await s.orch.investigate(body.objective, body.requester or s.settings["requester"],
-                                       consistency_check=body.consistency_check)
+        try:
+            inv = await s.orch.investigate(body.objective, body.requester or s.settings["requester"],
+                                           consistency_check=body.consistency_check)
+        except OutOfDomain as e:
+            raise HTTPException(422, str(e)) from None
         return {"investigation_id": inv}
 
     @app.get("/api/investigations/{inv}")

@@ -64,6 +64,10 @@ def test_demo_3_over_http(client):
     later = sse(client.get(f"/api/investigations/{inv}/events", headers={"Last-Event-ID": "5"}).text)
     assert later[0][0] == 6 and len(later) == len(events) - 6
 
+    ledger = client.app.state.swarm.ledger
+    (checkpoint,) = [c for c in ledger.export_checkpoints() if c["investigation_id"] == inv]
+    assert checkpoint["signature"] and ledger.verify_checkpoint(checkpoint)  # signed (PLAN §8)
+
     quickcount = next(r for r in client.get("/api/agents").json() if r["agent_id"] == "quickcount")
     assert quickcount["quarantined"] and quickcount["score"] == 19
 
@@ -93,6 +97,23 @@ def test_consistency_check_rerun_does_not_move_scores(client):
     again, same = run(consistency_check=True)
     assert again["consistency_check"] and same == score
     assert again["decision_hash"] != first["decision_hash"]  # QuickCount is quarantined now: a different swarm
+
+
+def test_vendor_without_fourth_party_recruits_none(client):
+    """Atlas's contract names no subcontractor: the empty vendor_ref list must not recruit FourthParty."""
+    objective = "Can Atlas Payroll subcontract, and how fast must it notify us of a breach?"
+    inv = client.post("/api/investigations", json={"objective": objective}).json()["investigation_id"]
+    body = wait_for(client, inv, lambda b: b["state"] == "IN_REVIEW")
+    assert "third_party.fourth_party.assess" not in {n["capability"] for n in body["nodes"]}
+    assert all(n["state"] == "DONE" for n in body["nodes"])
+    stated = {f["predicate"]: f["value"] for f in body["insight"]["findings"] if f["subject"] == "V-03"}
+    assert stated["incident_notification"] == "72" and stated["subcontracting"] == "restricted"
+
+
+def test_off_topic_prompt_refused_before_any_swarm(client):
+    r = client.post("/api/investigations", json={"objective": "What is the weather in Paris tomorrow?"})
+    assert r.status_code == 422 and "vendor" in r.json()["detail"]
+    assert client.app.state.swarm.orch.swarms == {}
 
 
 def test_bad_input_and_unknown_ids(client):
