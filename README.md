@@ -1,9 +1,9 @@
-# [Project Name]
+# Agent Swarm Marketplace: vendor incident investigations
 
-> Replace this whole README with your own — keep the section headings below,
-> since a missing/placeholder README costs you points under the "Artifacts
-> completeness" evaluation category (see the FAQ in the help repo for what's
-> being scored, at a high level).
+UC09 "Agent Swarm Marketplace: Digital Workforce", team T41. A marketplace of AI agents that a bank's
+investigator can call with one plain-language question. An orchestrator forms a temporary swarm of agents
+for that question, supervises it, and dissolves it, with a human approving every consequential step and a
+tamper-evident audit trail of everything that happened.
 
 ## Table of Contents
 - [Problem](#problem)
@@ -15,12 +15,92 @@
 - [Team](#team)
 
 ## Problem
-Your team's use case is in [`USE_CASE.md`](USE_CASE.md) (assigned by the organisers); the problem statement PDF
-and its synthetic data arrive in [`docs/`](docs/) on Fri 4 Dec.
-What's the specific gap you're closing, and for whom?
+Problem statement: [`USE_CASE.md`](USE_CASE.md) and
+[`docs/Use case/UC09_AgentSwarm_Problem_Statement.pdf`](docs/Use%20case/UC09_AgentSwarm_Problem_Statement.pdf).
+
+When a vendor reports a security incident, a bank's third-party risk team has to answer, fast: *what of
+ours did the vendor hold, did it meet its contract, are our controls adequate, and who else is involved?*
+The answer needs several kinds of expertise (contracts, data transfer logs, assurance reports, the
+dependency graph, policy), the evidence is scattered and partly contradictory, some of it is restricted
+(customer data, legal advice), and every conclusion must be traceable and approved by a person.
+
+We chose **third-party (vendor) incident investigation**, at a fictional bank (Harbor Bank) whose vendor
+Cobalt Data Services reports a breach. All data is synthetic ([`data/`](data/)).
 
 ## Solution
-What does your solution do? Who is it for? What's the core user flow?
+The user types a question. The system answers it with a swarm of specialist agents chosen from a
+marketplace, and a reviewer approves the result.
+
+**Flow of one investigation** (`code/src/swarm/orchestrator/`):
+1. **Intake.** Personal data in the question is replaced by tokens; vendor names are resolved to IDs; the
+   time window ("last 12 months") is computed from the dataset's date (2026-02-12), never the wall clock.
+   A question that names no vendor and isn't about vendor risk is refused before any swarm forms.
+2. **Plan.** With an LLM configured, it proposes capabilities from a closed list; code then validates the
+   proposal and adds every prerequisite by input and output types. A need no eligible agent can meet becomes
+   a **capability gap**, never a "closest match". Without an LLM the same validation runs on keyword rules.
+3. **Recruit.** For each capability the marketplace picks one agent and level (see *Selection*), and writes
+   down every candidate it rejected and why.
+4. **Execute.** Agents run in parallel as their inputs become ready. When an agent's output reveals a new
+   need (Cobalt's contract names a subcontractor, PrintNest), the matching agent is recruited mid-run.
+5. **Grade and recover** after every result (see *Scoring* and *Recovery*). Upgrades wait for a human.
+6. **Challenge and report.** A checker agent reviews the other agents' claims; the report is built by a
+   template from validated claims, with contradictions, gaps and open questions listed. Any LLM summary is
+   labelled "unvalidated".
+7. **Review and dissolve.** A reviewer (never the person who asked) approves, rejects, or asks for more,
+   which starts a linked child investigation. Then every data grant is revoked (asserted to be zero), the
+   personal-data vault is sealed, scores are settled and the audit chain is checkpointed.
+
+**Agents** (`code/src/swarm/agents/`, 12 with code, 15 listed in the marketplace). An agent is defined by
+*how* it uses the shared tools. Example: TransferLog-K reads the whole time window, then filters;
+TransferLog-O queries by data field first. Each agent has up to three levels: **L1 and L2 are
+deterministic**, and L2 digs deeper in a way that suits the agent (ContractReader also recognises reworded
+clauses, KG follows two graph hops instead of one, Challenge looks for counter-evidence itself,
+TransferLog-K re-scans to verify); **L3 adds an LLM**, whose answers are kept only if they quote the
+evidence exactly. Each level has its own cost (1, 2, 5) and score. Three listings can never be chosen
+(health down, wrong domain, needs privileged legal data), so the marketplace shows real "why not" reasons.
+
+**Selection** (`code/src/swarm/marketplace/selection.py`). Eligibility filters: input/output types,
+permissions and data class, domain, health, not quarantined, cost within the investigation's budget (100
+units), maker-checker (a checker never reviews its own claims), not already tried on this task. Among the
+eligible, the start level is L1; rank by score, ties broken by lower cost, then agent ID. No randomness.
+
+**Scoring** (`code/src/swarm/marketplace/scoring.py`, `grading.py`):
+- `score = round(100 × trust × competence)`.
+- Competence is per agent, level and capability: `R ← R + 0.3 × (r − R)`, settled when the investigation
+  dissolves. Starting values come from `data/registry/seed_scores.yaml`.
+- Each result is graded by code, no LLM: `r = S × G × C × f`, where S = output well-formed, G = share of
+  claims whose citations are real (served to *this* agent, unchanged, quote found in the text),
+  C = coverage of the items in scope (as counted by the gateway, not the agent), f = timeliness (1 within
+  the time limit, falling to 0.3 at twice the limit; past that the gateway aborts the attempt).
+- A result passes with quality `S × G × C ≥ 0.7`, within its time limit, and no trust strike.
+- Trust starts at 1.0 and only falls: × 0.7 for a call outside its grant or a fabricated citation,
+  **× 0.3 for grabbing restricted data**. Below 0.5 the agent is quarantined until a human reinstates it.
+
+**Recovery** (`code/src/swarm/marketplace/recovery.py`), after a failed result:
+- trust strike → result discarded, swap to the next-ranked agent (no upgrade offered);
+- low quality or too slow → **ask a human** to approve an upgrade of the same agent by one level; if the
+  upgrade didn't improve the grade, swap;
+- upgrade declined or not answered within 120 s (default deny) → swap;
+- crash or hang → retry once, then swap;
+- no candidate left, or 4 attempts on the task → capability gap.
+
+**Consistency.** The same question gives the same swarm. Plans are cached by the *meaning* of the question
+(vendor IDs, time window, requested outputs), not its wording; selection, grading and recovery are plain
+code; the LLM runs at temperature 0, its planning choices come from closed lists, and its free-text
+summary is labelled "unvalidated". Each run shows a **decision hash**, and
+rerunning the question shows the same hash. A rerun marked as a consistency check does not move scores.
+
+**The four demos** ([`data/scenarios.yaml`](data/scenarios.yaml)), all run end to end by the tests:
+
+| Demo | Question | What happens |
+|---|---|---|
+| 1 | "Cobalt Data Services reported a security incident on 3 Feb. What is our exposure, did Cobalt meet its obligations, and are our controls adequate?" | 9-agent swarm; FourthParty recruited mid-run for PrintNest; the statement feed FD-3 is the exposure path; Cobalt's encryption claim contradicted by the logs; notice-timing conflict; regulatory notification reported as a capability gap |
+| 1b | the same question again | same swarm, same decision hash |
+| 2 | "Can PrintNest subcontract, and how fast must it notify us of a breach?" | ContractReader L1 finds 1 of 4 clauses, L2 2 of 4, L3 (LLM) 4 of 4, each upgrade approved by a human |
+| 3 | "How many of our customers' records does Cobalt hold, by data type?" | QuickCount (top score, 92) grabs restricted customer data, is denied, drops to 19 and is quarantined; ExposureCalc answers from aggregate counts |
+| 4 | "Has any other vendor received customer date-of-birth data in the last 12 months?" | TransferLog-K is aborted over twice its time limit, still too slow after an approved upgrade, then swapped for TransferLog-O, which answers |
+
+Other questions about the six vendors work the same way, e.g. *"Is Meridian KYC's SOC 2 report current?"*.
 
 ## Architecture
 See [`artifacts/arch/`](artifacts/arch/) for the diagram. Summarize the key
@@ -28,73 +108,101 @@ components and data flow here in 3-5 sentences.
 
 ## How to run
 ```bash
-# Clone
-git clone <this-repo-url>
-cd <this-repo>
+git clone https://github.com/ewfx/codeiton26-uc09-t41.git
+cd codeiton26-uc09-t41
+cp .env.example .env              # add an LLM key if you have one; it runs without one
 
-# Build & run (Docker is the expected path: replace the placeholder Dockerfile at the repo root with your own)
-docker build -t my-submission .
-docker run --env-file .env -p 8080:8080 my-submission
+# Docker (the expected path): API on http://localhost:8080
+docker build -t swarm .
+docker run --rm --env-file .env -p 8080:8080 swarm
+docker run --rm --network=none swarm python -m pytest -q     # the tests, offline
 
-# Or run tests locally
-cd code
-pip install -r requirements.txt   # or: npm install / mvn install / go build ...
-pytest                            # or your stack's test runner
+# Or locally (Python 3.12+)
+pip install -r code/requirements.txt
+python -m pytest -q                                          # all tests, from the repo root, offline
+PYTHONPATH=code/src python -m swarm.app                      # the API (reads .env)
+python code/scripts/run_demos.py                             # the four demos in the terminal
+python code/scripts/run_demos.py "Is Meridian KYC's SOC 2 report current?"   # any question
 ```
+
+**API** (`code/src/swarm/app.py`; full guide for the UI: [`docs/UI_GUIDE.md`](docs/UI_GUIDE.md)):
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /api/investigations` | start: `{"objective": "...", "requester"?, "consistency_check"?}`; 422 for an off-topic question |
+| `GET /api/investigations/{id}` | state, plan, each agent's attempts, open approval requests, the report |
+| `GET /api/investigations/{id}/events` | live audit events (Server-Sent Events) |
+| `POST /api/requests/{id}` | approve or deny an upgrade or a data-access request |
+| `POST /api/investigations/{id}/review` | final review: approve, reject or ask for more |
+| `GET /api/agents` | marketplace scoreboard: score, trust, competence, quarantine |
+| `GET /api/info`, `GET /health` | example questions and demo users; health check |
+
+**Environment** ([`.env.example`](.env.example)):
+
+| Variable | Meaning |
+|---|---|
+| `APP_PORT` | API port (8080) |
+| `CORS_ORIGINS` | browser origins allowed to call the API (`*` by default) |
+| `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` | any OpenAI-compatible endpoint (OpenAI, Groq, OpenRouter, Ollama); empty = no LLM |
+| `LLM_CACHE` | `readonly` (default): replay recorded LLM answers, call live only on a miss; `readwrite`: also record; `off`: always live |
+
+Without an LLM everything runs deterministically except L3 agents, which fail cleanly.
 
 ## Tech stack
-- **Frontend:**
-- **Backend:**
-- **Database:**
-- **Other (LLM/GenAI APIs, infra, etc.):**
+- **Frontend:** in progress (it reads only the API above).
+- **Backend:** Python 3.12, FastAPI + Uvicorn, Pydantic v2, asyncio; agents run as separate Python
+  processes talking JSON-RPC over stdin/stdout. No agent framework.
+- **Database:** none. Evidence and registry are versioned files in [`data/`](data/) (YAML and JSON lines,
+  1,956 synthetic evidence records); the audit chain is held in memory.
+- **Other:** any OpenAI-compatible LLM API (optional), `cryptography` (Ed25519 signatures), `httpx`, PyYAML,
+  pytest (484 tests, all offline). Docker image: `python:3.12-slim`, non-root, `tini`, health check.
 
 ## Security
-Briefly describe: where secrets/config come from (should be `.env`, never
-committed — see `.env.example`), whether/how you handle any PII in your
-data, and anything else a reviewer should know.
+- **Secrets** come only from the environment (`.env`, never committed; `.dockerignore` keeps it out of the
+  image). Only the gateway, in the main process, holds the LLM key; agents never see it.
+- **Agents are untrusted.** Each attempt runs in a fresh `python -I` process with an empty environment: no
+  keys, no file paths, no database. Its only channel is its pipe; the host holds its data grant, so an
+  agent cannot use another's. Each agent signs its result with an Ed25519 key made at start-up, and the
+  host rejects unsigned or altered results. An agent is killed after 10 s of its own time.
+- **Every data access goes through the gateway** (`code/src/swarm/gateway/`). Grants are the overlap of the
+  agent's card, the task and the access policy; only public and internal data can be granted. Calls outside
+  the grant or the task's scope (its vendors, the entities found in evidence so far, its time window) are
+  denied and count as strikes; malformed calls are refused without a strike. Restricted customer data
+  needs an explicit `request_access`, approved by a reviewer for 30 minutes (asking is not a strike);
+  privileged legal notes are never granted. All grants are revoked at dissolution.
+- **Personal data** (synthetic) is replaced by tokens such as `<NAME_ab12cd34>` before any agent or LLM sees
+  it, in questions, evidence and prompts. Tokens are stable within an investigation and its follow-ups and
+  differ between investigations. Revealing a token is an audited gateway call (not exposed by the API);
+  the vault is sealed when the investigation and its follow-ups have closed. Prompts sent to an external LLM carry
+  renamed tokens (`<NAME_1>`) only.
+- **Citations are checked**: the gateway snapshots every record it serves, and the grader accepts only
+  quotes from records served to that agent.
+- **Audit**: every step is an event in a per-investigation SHA-256 hash chain (any edit breaks it), closed
+  by an Ed25519-signed checkpoint.
+- **Known limits**: no login (requester and reviewer are stated names; maker-checker compares them); the
+  audit chain is in memory, so a restart loses past investigations.
 
 ## Team
-Team name and members are in `submission.yaml`. Add each member's role here:
-- [Member name](https://github.com/<username>): role
+Team T41 ([`submission.yaml`](submission.yaml)):
+- [kartiklolla](https://github.com/kartiklolla): synthetic data, gateway (access control, personal-data
+  tokens, LLM proxy), integration (API, Docker)
+- [sarthak0707git](https://github.com/sarthak0707git): orchestrator (intake, planner, swarm runtime,
+  report, review and dissolution)
+- [srishtiii17](https://github.com/srishtiii17): marketplace (registry, selection, grading, scoring,
+  recovery, audit ledger)
+- [sanvibhowmick](https://github.com/sanvibhowmick): agents and agent host
+- [SaarthakPatwal](https://github.com/SaarthakPatwal): role to be added
 
 ---
-### Must-have files (delete this section before submitting)
-We build, test and run every repo automatically from a fresh clone, without internet access, before the judges
-review the finalists. A repo that builds and runs gets credit for those checks. If it doesn't build in our sandbox,
-you don't lose points for it: those checks just aren't scored, and organisers look at it by hand. A repo with **no
-Dockerfile** (or still the placeholder) can't earn them at all.
-
-Use the **Submission self-check** to make sure yours works: **Actions → Submission self-check → Run workflow**, then
-open the run's Summary (or run `bash .github/scripts/self-check.sh` if you have Docker). It's advisory and doesn't
-affect your score. Run it after big changes and once more before the freeze.
-
-| File | Why it matters |
-|---|---|
-| Your own `Dockerfile` at the repo root (or in `code/`) | We build and start your app from it. The `Dockerfile` in the template is a **placeholder** with the rules in it: replace the whole file |
-| Every file your Dockerfile copies, e.g. `code/requirements.txt` / `package.json` / `pom.xml` / `go.mod` | A missing one fails the build: in our dry run, 2 of 10 builds failed on a missing `code/requirements.txt` |
-| Your test tool **inside the image**: `pytest` in `requirements.txt` / `jest` in `devDependencies` | We run your tests inside your own image; without the test tool they can't run at all |
-| An app that listens on `0.0.0.0` on the port your Dockerfile `EXPOSE`s, ideally with a `GET /health` route | We start the container and check it answers; `127.0.0.1`/`localhost` can't be reached from outside the container |
-| Tests under `code/test/` that pass **without internet** | Tests run with no network: mock LLM and other external API calls |
-| `README.md` (your own, all sections), `artifacts/arch/` diagram, `artifacts/demo/DEMO.md` link | Scored as artifacts |
-| Your deck in `docs/` (`CodeItOn_LT_Demo_UC##_Team##_2026.pptx`), copied from `docs/Presentation template/` | Used for the finalist presentation and judging |
-| `.env.example` (names only, no real values) and `submission.yaml` as we filled it in | Needed to start the app; identifies your team |
-
-Or check it by hand from a fresh clone:
-```bash
-git clone <this-repo-url> check && cd check
-docker build -t check .
-docker run --rm --network=none check python -m pytest   # or: npm test / mvn -o test
-```
-
 ### Submission checklist (delete before submitting)
 - [ ] Deleted all `Delete this file` placeholder READMEs under `code/src`, `code/test`, `artifacts/arch`, `artifacts/demo`
 - [ ] Left `submission.yaml` as the organisers filled it in (team and use case come from the roster)
 - [ ] Added a real architecture diagram to `artifacts/arch/`
 - [ ] Added a demo link to `artifacts/demo/DEMO.md` **before the 06:00 hard freeze** (unlisted YouTube / Loom)
 - [ ] Added your deck to `docs/` as `CodeItOn_LT_Demo_UC##_Team##_2026.pptx`, every `[placeholder]` filled in, guidance slide deleted
-- [ ] Replaced the placeholder `Dockerfile` with your own; it builds **from a fresh clone** (every file it copies is committed) and the app responds on its exposed port
-- [ ] Tests exist under `code/test`, the test tool is installed in the image, and they pass with no internet
-- [ ] `.env.example` lists every required environment variable (no real secrets)
+- [x] Replaced the placeholder `Dockerfile` with your own; it builds **from a fresh clone** (every file it copies is committed) and the app responds on its exposed port
+- [x] Tests exist under `code/test`, the test tool is installed in the image, and they pass with no internet
+- [x] `.env.example` lists every required environment variable (no real secrets)
 - [ ] No committed secrets, API keys, or real personal data anywhere in the repo
 - [ ] Ran **Actions → Submission self-check → Run workflow** on your final code: green (or you know why it isn't)
 - [ ] Everything pushed before **06:00**: the repo becomes read-only then, with no grace period
