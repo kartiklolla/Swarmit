@@ -1,0 +1,89 @@
+# Capability ontology (docs/PLAN.md §10.1). Validated against contracts.Capability.
+# Extra keys (ps_role, coverage) are ignored by the model and read by P1 grading:
+#   coverage: none        -> C = 1
+#   coverage: scope_count -> C = accounted / ToolResult.total_in_scope
+#   coverage: [items]     -> C = items found / len(items)
+
+domain: third_party_risk
+
+# Types the orchestrator supplies itself (intake) or that every agent produces (claims).
+intake_types: [objective_spec, entity_set, time_window]
+builtin_types: [claims]
+
+capabilities:
+  - id: risk.taxonomy.classify
+    ps_role: Risk Taxonomy
+    description: Classify a third-party event into the bank's risk taxonomy (L1/L2/L3 path) and name the risk categories it touches.
+    consumes: [entity_set, objective_spec]
+    produces: [taxonomy_class]
+    coverage: none
+
+  - id: kg.dependencies
+    ps_role: Knowledge Graph
+    description: Map a vendor's dependencies - services, business processes, applications, data feeds, data types and covering controls.
+    consumes: [entity_set]
+    produces: [dependency_graph]
+    coverage: none
+
+  - id: evidence.contract.review
+    ps_role: Evidence Retrieval
+    description: Read vendor contracts and extract the security-relevant clauses; report named subcontractors as vendor references.
+    consumes: [entity_set]
+    produces: [contract_findings, vendor_ref]
+    coverage: [incident_notification, subcontracting, encryption, audit_rights]
+
+  - id: evidence.transfers.scan
+    ps_role: Evidence Retrieval
+    description: Scan outbound data-transfer logs for a vendor or data type over a time window; report fields sent and whether they were encrypted.
+    consumes: [entity_set, time_window]
+    produces: [transfer_findings]
+    coverage: scope_count
+
+  - id: evidence.assessment.read
+    ps_role: Evidence Retrieval
+    description: Read vendor assurance material - security questionnaires, SOC 2 reports, vendor attestations - and report what the vendor claims.
+    consumes: [entity_set]
+    produces: [assessment_findings]
+    coverage: none
+
+  - id: third_party.fourth_party.assess
+    ps_role: null
+    description: Assess a fourth party (a vendor's subcontractor) from contracts, public notices and any assurance supplied.
+    consumes: [vendor_ref]
+    produces: [assessment_findings]
+    coverage: none
+
+  - id: exposure.count
+    ps_role: null
+    description: Count how many customers' records a vendor holds, by data type, from data-sharing aggregates.
+    consumes: [entity_set, dependency_graph]
+    produces: [exposure_count]
+    coverage: none
+
+  - id: policy.check
+    ps_role: Policy
+    description: Check facts about a vendor against third-party risk and security policies; report each clause as met or breached.
+    consumes: [contract_findings, assessment_findings, taxonomy_class]
+    produces: [policy_findings]
+    coverage: none
+
+  - id: risk.analyze
+    ps_role: Risk Analysis
+    description: Build competing exposure hypotheses from dependencies and findings, rank them by evidence, and rate severity.
+    consumes: [dependency_graph, contract_findings, transfer_findings, assessment_findings]
+    produces: [hypotheses]
+    coverage: none
+
+  - id: regulatory.notification.assess
+    ps_role: null
+    description: Advise whether the incident must be notified to regulators, using privileged legal analysis.
+    consumes: [hypotheses]
+    produces: [notification_view]
+    coverage: none
+
+  - id: evidence.challenge
+    ps_role: Evidence Challenge
+    description: Re-check every claim's citations, look for counter-evidence and contradictions, and give each claim a verdict.
+    consumes: [claims]
+    produces: [verdicts]
+    coverage: none

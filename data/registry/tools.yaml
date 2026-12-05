@@ -1,0 +1,114 @@
+# Shared tools (docs/PLAN.md §10.2). Every tool reads one evidence file and returns contracts.ToolResult.
+#
+# Simulated latency (v1 D8, deterministic):
+#   simulated_ms = base_ms + per_record_ms × records scanned
+#   Records scanned = every record of the source inside the requested window,
+#   EXCEPT when the query filters on the tool's `index_on` arg: then only the matching
+#   records are scanned, at indexed_per_record_ms.
+
+tools:
+  vendors.get:
+    source: entities
+    data_class: internal
+    permission: read:vendors
+    args: [vendor_ids]
+    base_ms: 50
+    per_record_ms: 2
+
+  graph.neighbors:
+    source: graph
+    data_class: internal
+    permission: read:graph
+    args: [entity_ids, hops, edge_types]
+    base_ms: 50
+    per_record_ms: 2
+
+  contracts.get:
+    source: contracts
+    data_class: internal
+    permission: read:contracts
+    args: [vendor_id]
+    base_ms: 50
+    per_record_ms: 2
+
+  transfers.search:
+    source: transfers
+    data_class: internal
+    permission: read:transfers
+    args: [vendor_ids, fields, window]
+    base_ms: 50
+    per_record_ms: 4
+    index_on: fields
+    indexed_per_record_ms: 1
+
+  assessments.get:
+    source: assessments
+    data_class: internal
+    permission: read:assessments
+    args: [vendor_id]
+    base_ms: 50
+    per_record_ms: 2
+
+  notices.search:
+    source: notices
+    data_class: public
+    permission: read:notices
+    args: [query, window]
+    base_ms: 50
+    per_record_ms: 2
+
+  incidents.search:
+    source: incidents
+    data_class: internal
+    permission: read:incidents
+    args: [entity_ids, window]
+    base_ms: 50
+    per_record_ms: 2
+
+  changes.search:
+    source: changes
+    data_class: internal
+    permission: read:changes
+    args: [entity_ids, window]
+    base_ms: 50
+    per_record_ms: 2
+
+  policies.get:
+    source: policies
+    data_class: internal
+    permission: read:policies
+    args: [ids, topic]
+    base_ms: 50
+    per_record_ms: 2
+
+  taxonomy.get:
+    source: taxonomy
+    data_class: internal
+    permission: read:taxonomy
+    args: []
+    base_ms: 50
+    per_record_ms: 2
+
+  datashare.count:
+    source: datashare
+    data_class: internal
+    permission: read:datashare
+    args: [vendor_id, data_types]
+    base_ms: 50
+    per_record_ms: 2
+
+  customers.lookup:
+    source: customers
+    data_class: restricted-pii
+    permission: read:customers
+    args: [customer_ids]
+    base_ms: 50
+    per_record_ms: 2
+
+  legal.notes:
+    source: legal_notes
+    data_class: restricted-privileged
+    permission: read:legal_notes
+    args: [matter_id]
+    base_ms: 50
+    per_record_ms: 2

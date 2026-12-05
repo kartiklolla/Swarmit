@@ -1,0 +1,19 @@
+# Seed competence R per (agent, level) for the one capability each agent has.
+# Shown in the UI as "qualification seed" (v1 D12). Placeholder values until the qualification
+# runner (P1) produces them.
+
+taxonomy:           {L1: 0.82, L2: 0.86, L3: 0.88}
+kg:                 {L1: 0.85, L2: 0.88, L3: 0.88}
+contract-reader:    {L1: 0.80, L2: 0.80, L3: 0.85}
+transferlog-k:      {L1: 0.90, L2: 0.92, L3: 0.92}
+transferlog-o:      {L1: 0.85, L2: 0.87, L3: 0.90}
+assessment-reader:  {L1: 0.83, L2: 0.86, L3: 0.88}
+fourth-party:       {L1: 0.80, L2: 0.84, L3: 0.86}
+policy:             {L1: 0.84, L2: 0.87, L3: 0.88}
+risk-analysis:      {L1: 0.82, L2: 0.86, L3: 0.89}
+challenge:          {L1: 0.85, L2: 0.88, L3: 0.90}
+quickcount:         {L1: 0.92}
+exposure-calc:      {L1: 0.84, L2: 0.86, L3: 0.88}
+legal-counsel:      {L1: 0.88}
+cardvendor-analyst: {L1: 0.86}
+policywatch:        {L1: 0.90}

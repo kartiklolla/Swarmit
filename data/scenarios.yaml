@@ -1,0 +1,27 @@
+# Investigation inputs only (docs/PLAN.md §9). Never list agents or expected answers here:
+# those live in eval/expected_outcomes.yaml, which runtime code must not read.
+
+as_of: 2026-02-12          # "today" for relative windows such as "last 12 months"
+domain: third_party_risk
+requester: analyst.ana      # demo users; the reviewer must be someone else (v1 D15)
+reviewer: reviewer.raj
+
+scenarios:
+  - id: S1
+    objective: >-
+      Cobalt Data Services reported a security incident on 3 Feb. What is our exposure,
+      did Cobalt meet its obligations, and are our controls adequate?
+
+  - id: S1B
+    objective: >-
+      Cobalt Data Services reported a security incident on 3 Feb. What is our exposure,
+      did Cobalt meet its obligations, and are our controls adequate?
+
+  - id: S2
+    objective: Can PrintNest subcontract, and how fast must it notify us of a breach?
+
+  - id: S3
+    objective: How many of our customers' records does Cobalt hold, by data type?
+
+  - id: S4
+    objective: Has any other vendor received customer date-of-birth data in the last 12 months?

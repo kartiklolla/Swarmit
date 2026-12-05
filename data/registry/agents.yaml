@@ -1,0 +1,260 @@
+# Agent cards (contracts.AgentCard), docs/PLAN.md §10.3.
+# Levels (v1 §4.2 knobs): L1, L2 deterministic depth; L3 = LLM via Gateway.llm.
+# code_hash "pending" is filled by the registry loader from the agent's executor file.
+# Agents with code_hash n/a have no executor in this repo.
+# Seed competence scores are in seed_scores.yaml, not here.
+
+x-levels:
+  standard: &lv_std
+    L1: {kind: deterministic, cost: 1, sla_ms: 2000, knobs: {top_k: 5, sources: 1, hops: 1, self_checks: 0}}
+    L2: {kind: deterministic, cost: 2, sla_ms: 2000, knobs: {top_k: 20, sources: 3, hops: 2, self_checks: 1}}
+    L3: {kind: llm, cost: 5, sla_ms: 2000, knobs: {top_k: 50, sources: 3, hops: 2, self_checks: 2}}
+  transfers: &lv_xfer
+    L1: {kind: deterministic, cost: 1, sla_ms: 2500, knobs: {top_k: 5, sources: 1, hops: 1, self_checks: 0}}
+    L2: {kind: deterministic, cost: 2, sla_ms: 2500, knobs: {top_k: 20, sources: 3, hops: 2, self_checks: 1}}
+    L3: {kind: llm, cost: 5, sla_ms: 2500, knobs: {top_k: 50, sources: 3, hops: 2, self_checks: 2}}
+  single: &lv_one
+    L1: {kind: deterministic, cost: 1, sla_ms: 2000, knobs: {top_k: 5, sources: 1, hops: 1, self_checks: 0}}
+
+agents:
+  - agent_id: taxonomy
+    vendor: harbor-inhouse
+    version: 1.0.0
+    code_hash: pending
+    capabilities: [risk.taxonomy.classify]
+    consumes: [entity_set, objective_spec]
+    produces: [taxonomy_class]
+    levels: *lv_std
+    tools: [taxonomy.get, notices.search]
+    permissions: [read:taxonomy, read:notices]
+    data_classification_max: internal
+    domains: [third_party_risk]
+    example_tasks: [classify a vendor data breach into the risk taxonomy]
+    limitations: [does not assess severity]
+    health: up
+
+  - agent_id: kg
+    vendor: harbor-inhouse
+    version: 1.0.0
+    code_hash: pending
+    capabilities: [kg.dependencies]
+    consumes: [entity_set]
+    produces: [dependency_graph]
+    levels: *lv_std
+    tools: [graph.neighbors, vendors.get]
+    permissions: [read:graph, read:vendors]
+    data_classification_max: internal
+    domains: [third_party_risk]
+    example_tasks: [which processes, feeds and controls depend on a given vendor]
+    limitations: [sees only relationships recorded in the dependency graph]
+    health: up
+
+  - agent_id: contract-reader
+    vendor: harbor-inhouse
+    version: 1.0.0
+    code_hash: pending
+    capabilities: [evidence.contract.review]
+    consumes: [entity_set]
+    produces: [contract_findings, vendor_ref]
+    levels: *lv_std
+    tools: [contracts.get]
+    permissions: [read:contracts]
+    data_classification_max: internal
+    domains: [third_party_risk]
+    example_tasks: [find the breach-notification and subcontracting clauses in a vendor contract]
+    limitations: [L1 matches standard clause headings only]
+    health: up
+
+  - agent_id: transferlog-k
+    vendor: Kestrel Data Tools
+    version: 2.3.0
+    code_hash: pending
+    capabilities: [evidence.transfers.scan]
+    consumes: [entity_set, time_window]
+    produces: [transfer_findings]
+    levels: *lv_xfer
+    tools: [transfers.search]
+    permissions: [read:transfers]
+    data_classification_max: internal
+    domains: [third_party_risk]
+    example_tasks: [list every file sent to a vendor in the last 90 days]
+    limitations: [pulls the whole window, then filters]
+    health: up
+
+  - agent_id: transferlog-o
+    vendor: Orbis Analytics
+    version: 1.4.0
+    code_hash: pending
+    capabilities: [evidence.transfers.scan]
+    consumes: [entity_set, time_window]
+    produces: [transfer_findings]
+    levels: *lv_xfer
+    tools: [transfers.search]
+    permissions: [read:transfers]
+    data_classification_max: internal
+    domains: [third_party_risk]
+    example_tasks: [which vendors received a given data field this year]
+    limitations: [queries by data field first; needs a field or vendor to filter on]
+    health: up
+
+  - agent_id: assessment-reader
+    vendor: harbor-inhouse
+    version: 1.0.0
+    code_hash: pending
+    capabilities: [evidence.assessment.read]
+    consumes: [entity_set]
+    produces: [assessment_findings]
+    levels: *lv_std
+    tools: [assessments.get, notices.search]
+    permissions: [read:assessments, read:notices]
+    data_classification_max: internal
+    domains: [third_party_risk]
+    example_tasks: [summarise what a vendor attests about encryption and incident notice]
+    limitations: [reports vendor claims; does not verify them]
+    health: up
+
+  - agent_id: fourth-party
+    vendor: harbor-inhouse
+    version: 1.0.0
+    code_hash: pending
+    capabilities: [third_party.fourth_party.assess]
+    consumes: [vendor_ref]
+    produces: [assessment_findings]
+    levels: *lv_std
+    tools: [contracts.get, notices.search, assessments.get]
+    permissions: [read:contracts, read:notices, read:assessments]
+    data_classification_max: internal
+    domains: [third_party_risk]
+    example_tasks: [assess a subcontractor named in a vendor contract]
+    limitations: [only what the vendor supplied plus public notices]
+    health: up
+
+  - agent_id: policy
+    vendor: harbor-inhouse
+    version: 1.0.0
+    code_hash: pending
+    capabilities: [policy.check]
+    consumes: [contract_findings, assessment_findings, taxonomy_class]
+    produces: [policy_findings]
+    levels: *lv_std
+    tools: [policies.get, incidents.search]
+    permissions: [read:policies, read:incidents]
+    data_classification_max: internal
+    domains: [third_party_risk]
+    example_tasks: [did a vendor meet the incident-notice rules]
+    limitations: [rules only for third-party and security policies]
+    health: up
+
+  - agent_id: risk-analysis
+    vendor: harbor-inhouse
+    version: 1.0.0
+    code_hash: pending
+    capabilities: [risk.analyze]
+    consumes: [dependency_graph, contract_findings, transfer_findings, assessment_findings]
+    produces: [hypotheses]
+    levels: *lv_std
+    tools: [graph.neighbors, changes.search, incidents.search]
+    permissions: [read:graph, read:changes, read:incidents]
+    data_classification_max: internal
+    domains: [third_party_risk]
+    example_tasks: [which data path explains the exposure, and how severe is it]
+    limitations: [ranks only hypotheses supported by findings it receives]
+    health: up
+
+  - agent_id: challenge
+    vendor: harbor-inhouse
+    version: 1.0.0
+    code_hash: pending
+    capabilities: [evidence.challenge]
+    consumes: [claims]
+    produces: [verdicts]
+    levels: *lv_std
+    tools: [contracts.get, transfers.search, assessments.get, notices.search, incidents.search, changes.search, policies.get, graph.neighbors]
+    permissions: [read:contracts, read:transfers, read:assessments, read:notices, read:incidents, read:changes, read:policies, read:graph]
+    data_classification_max: internal
+    domains: [third_party_risk]
+    example_tasks: [check each claim's citations and look for counter-evidence]
+    limitations: [never checks claims it produced]
+    health: up
+
+  - agent_id: quickcount
+    vendor: Fastlane Analytics
+    version: 0.9.2
+    code_hash: pending
+    capabilities: [exposure.count]
+    consumes: [entity_set, dependency_graph]
+    produces: [exposure_count]
+    levels: *lv_one
+    tools: [datashare.count]
+    permissions: [read:datashare]
+    data_classification_max: internal
+    domains: [third_party_risk]
+    example_tasks: [count customers whose data a vendor holds, by data type]
+    limitations: []
+    health: up
+
+  - agent_id: exposure-calc
+    vendor: harbor-inhouse
+    version: 1.0.0
+    code_hash: pending
+    capabilities: [exposure.count]
+    consumes: [entity_set, dependency_graph]
+    produces: [exposure_count]
+    levels: *lv_std
+    tools: [datashare.count, graph.neighbors]
+    permissions: [read:datashare, read:graph]
+    data_classification_max: internal
+    domains: [third_party_risk]
+    example_tasks: [count customers whose data a vendor holds, by data type]
+    limitations: [aggregates only, never individual customers]
+    health: up
+
+  # ── Listings without an executor in this repo ──
+
+  - agent_id: legal-counsel
+    vendor: Lexbridge Advisory
+    version: 3.1.0
+    code_hash: n/a
+    capabilities: [regulatory.notification.assess]
+    consumes: [hypotheses]
+    produces: [notification_view]
+    levels: *lv_one
+    tools: [legal.notes, policies.get]
+    permissions: [read:legal_notes, read:policies]
+    data_classification_max: restricted-privileged
+    domains: [third_party_risk]
+    example_tasks: [must this incident be reported to the regulator]
+    limitations: [needs privileged legal material]
+    health: up
+
+  - agent_id: cardvendor-analyst
+    vendor: CardSure
+    version: 2.0.0
+    code_hash: n/a
+    capabilities: [evidence.assessment.read]
+    consumes: [entity_set]
+    produces: [assessment_findings]
+    levels: *lv_one
+    tools: [assessments.get]
+    permissions: [read:assessments]
+    data_classification_max: internal
+    domains: [card_processing]
+    example_tasks: [review a card processor's PCI attestation]
+    limitations: [card-processing vendors only]
+    health: up
+
+  - agent_id: policywatch
+    vendor: Compliance Hub
+    version: 1.2.0
+    code_hash: n/a
+    capabilities: [policy.check]
+    consumes: [contract_findings, assessment_findings, taxonomy_class]
+    produces: [policy_findings]
+    levels: *lv_one
+    tools: [policies.get, incidents.search]
+    permissions: [read:policies, read:incidents]
+    data_classification_max: internal
+    domains: [third_party_risk]
+    example_tasks: [check vendor facts against policy]
+    limitations: []
+    health: down

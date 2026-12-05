@@ -461,6 +461,7 @@ Goal types [v1 D5]: investigation → `risk_insight`; discovery → `coverage_ma
 | `assessments.get` | vendor_id | internal |
 | `notices.search` | query, window | public |
 | `incidents.search` | entity_ids, window | internal |
+| `changes.search` | entity_ids, window | internal (added by P4: RiskAnalysis needs CHG-2188 / CHG-2210) |
 | `policies.get` | ids or topic | internal |
 | `taxonomy.get` | — | internal |
 | `datashare.count` | vendor_id, data_types | internal (aggregates, no PII) |

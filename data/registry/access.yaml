@@ -1,0 +1,15 @@
+# Data classes and what a swarm grant may include (gateway ABAC, docs/PLAN.md §8).
+
+classes: [public, internal, restricted-pii, restricted-privileged]
+
+# Any swarm grant = card ∩ this list ∩ investigation scope (v1 D3).
+grantable: [public, internal]
+
+# Restricted classes only through Gateway.request_access + human approval (v1 §8.1).
+# null = never grantable in this deployment, so agents that need it are ineligible.
+escalation:
+  restricted-pii:
+    approver_role: reviewer
+    max_minutes: 30
+    still_tokenized: true
+  restricted-privileged: null

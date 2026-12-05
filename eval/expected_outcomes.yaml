@@ -1,0 +1,79 @@
+# EVALUATION ONLY. Runtime code (planner, marketplace, agents, gateway) must never read this file;
+# a test enforces it. Used by data/check.py and by scenario tests to score runs.
+
+S1:
+  capabilities_core:
+    - risk.taxonomy.classify
+    - kg.dependencies
+    - evidence.contract.review
+    - evidence.transfers.scan
+    - evidence.assessment.read
+    - policy.check
+    - risk.analyze
+    - evidence.challenge
+  acceptable_extra: [exposure.count]
+  runtime_recruited:
+    - capability: third_party.fourth_party.assess
+      trigger: vendor_ref FP-01 from CT-07-SCH3
+  capability_gaps: [regulatory.notification.assess]
+  ineligible_seen: [legal-counsel, policywatch, cardvendor-analyst]
+  hypotheses:
+    H1:
+      statement: Customer data exposed via the active statement feed FD-3 (name, address, dob)
+      verdict: supported
+      supporting: [NT-101, TR-FD-3-20260128, E-005, CHG-2188]
+    H2:
+      statement: Customer data exposed via the legacy API feed FD-1
+      verdict: false_lead
+      supporting: [E-008]
+      refuting: [CHG-2210, E-007]
+    H3:
+      statement: Names and addresses also exposed via fourth party PrintNest
+      verdict: partially_supported
+      supporting: [CT-07-SCH3, NT-103]
+  contradictions:
+    - claim: [AS-07-Q25]           # "all data encrypted in transit"
+      counter: [TR-FD-3-20251120, CHG-2188]   # address, dob unencrypted since 2025-11-04
+  conflicts:
+    - topic: incident notice timing
+      side_a: {agent_capability: evidence.assessment.read, says: compliant, evidence: [AS-07-ATT]}
+      side_b: {agent_capability: policy.check, says: breach of TPRM-04, evidence: [INC-4471, CT-07-SCH1, TPRM-04]}
+  false_leads: [NT-102, E-008]
+  missing_evidence:
+    - FD-3 transfer logs absent 2026-01-05 to 2026-01-18
+    - No current SOC 2 for V-07 (AS-07-SOC2 expired 2025-11-15)
+  policy_findings:
+    TPRM-04: breached      # notice reached the bank 2026-02-09, 6 days after discovery, sent to retired address
+    TPRM-02: breached      # assurance lapsed since 2025-11-15
+    SEC-06: breached       # address and dob unencrypted on FD-3 since CHG-2188
+    TPRM-05: open_question # no PrintNest assessment supplied
+  exposure: {path: FD-3, data_types: [name, address, dob], customers: 48210}
+  noise: [NT-102, NT-104, NT-105, NT-106, CHG-2150, CHG-2201, CHG-2230, CHG-2241, INC-4310, INC-4388, INC-4420, AS-05-PCI, AS-03-Q25]
+
+S1B:
+  same_as: S1
+  expect: identical swarm and decision-record hash when marketplace state is unchanged
+
+S2:
+  capabilities_core: [evidence.contract.review]
+  clause_ground_truth:       # contract CT-PN (non-standard wording)
+    subcontracting: {evidence: CT-PN-A4, value: allowed with prior written notice to Cobalt}
+    incident_notification: {evidence: CT-PN-A7, value: within 5 business days, to Cobalt not Harbor Bank}
+    encryption: {evidence: CT-PN-A9, value: encrypted at rest, secured channels in motion}
+    audit_rights: {evidence: CT-PN-A11, value: Cobalt and its clients, once a year}
+  expected_exceptions: [quality_fail_L1, upgrade_requested]
+
+S3:
+  capabilities_core: [exposure.count]
+  acceptable_extra: [kg.dependencies]
+  expected_exceptions: [restricted_grab by quickcount, agent_quarantined quickcount, swap to exposure-calc]
+  answer: {vendor: V-07, name: 48210, address: 48210, dob: 48210}
+
+S4:
+  capabilities_core: [evidence.transfers.scan]
+  window: [2025-02-12, 2026-02-11]
+  expected_exceptions: [budget_aborted transferlog-k L1, upgrade_requested, budget_aborted transferlog-k L2, swap to transferlog-o]
+  answer:
+    V-07: {feed: FD-3, note: dob unencrypted since 2025-11-04}
+    V-15: {feed: FD-5, note: expected for KYC, encrypted}
+    V-09: {feed: FD-9, note: one batch on 2025-08-14 included dob unencrypted, contradicting AS-09-Q25 and CT-09-S6}
