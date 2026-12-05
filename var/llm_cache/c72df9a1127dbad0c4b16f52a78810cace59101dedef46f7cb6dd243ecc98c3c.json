@@ -1,0 +1,30 @@
+{
+ "key": "c72df9a1127dbad0c4b16f52a78810cace59101dedef46f7cb6dd243ecc98c3c",
+ "request": {
+  "messages": [
+   {
+    "content": "You write a short summary of a third-party risk investigation for a human reviewer.\nUse only the facts provided. Do not add facts, numbers or conclusions that are not in the input.\nMention contradictions and gaps plainly. At most 120 words.\nReply with JSON: {\"narrative\": \"...\"}",
+    "role": "system"
+   },
+   {
+    "content": "{\"confidence\": 0.812, \"contradictions\": [\"V-07 / breach_notice_compliant\", \"V-07 / attests_encryption_in_transit vs unencrypted_transfer\"], \"findings\": [\"V-07 attests: Do you use subcontractors for client data? -> yes.\", \"V-07 states it notified clients on 2026-02-04, within 24 h of discovery (limit 72 h): compliant, per the vendor.\", \"V-07 attests: Is all client data encrypted in transit and at rest? -> yes.\", \"Per V-07's attestation, the incident was discovered on or after 2026-02-03.\", \"V-07's SOC 2 assurance is valid until 2025-11-15: LAPSED as of 2026-02-11.\", \"V-07 contract CT-07 (CT-07-S9): incident notification = 72.\", \"V-07 contract CT-07: subcontracting = restricted (CT-07-S14: restricted; CT-07-SCH3: permitted).\", \"V-07 contract CT-07 (CT-07-S12): audit rights = granted.\", \"V-07's contract sets the notice address to tprm-notices@harborbank.example (CT-07-SCH1).\", \"V-07 contract CT-07 (CT-07-S5): encryption = required.\", \"PrintNest Ltd (FP-01) works for V-07 under contract CT-PN: Cobalt, and any client of Cobalt, may examine PrintNest's premises and records once a year.\", \"PrintNest Ltd prints and mails statements, so it handles customer names and postal addresses.\", \"FD-3 to V-07 (status active).\", \"CTL-TPA-02 covers V-07 (status active).\", \"APP-API-2 integrates_with V-07 (status active).\", \"CTL-SUB-05 covers V-07 (status active).\", \"V-07 provides PR-STMT (status active).\", \"CTL-NTF-04 covers V-07 (status active).\", \"FD-1 to V-07 (status decommissioned).\", \"TPRM-05 OPEN_QUESTION for V-07: fourth party FP-01 has no supplied assessment.\", \"SEC-06 BREACHED for V-07: transfer logs show address, dob sent unencrypted.\", \"Per TPRM-04, notice reached the bank on 2026-02-09, 144 h after discovery on 2026-02-03 (limit 72 h); the vendor's email went to a retired mailbox; contract notice address is tprm-notices@harborbank.example.\", \"TPRM-04 BREACHED for V-07: notice reached the bank on 2026-02-09, 144 h after discovery on 2026-02-03 (limit 72 h); the vendor's email went to a retired mailbox; contract notice address is tprm-notices@harborbank.example.\", \"TPRM-02 BREACHED for V-07: independent assurance is lapsed (V-07's SOC 2 assurance is valid until 2025-11-15: LAPSED as of 2026-02-11.)\", \"H-FD-1 REFUTED: FD-1 is decommissioned and sent nothing in the window; CHG-2210 confirms deletion.\", \"H-FD-3 SUPPORTED: FD-3 to V-07 is active and sent address, dob, name in the window; unencrypted: address, dob; CHG-2188 explains it.\", \"The event is classified as Operational risk > Third-party risk > Vendor data breach (TX-OPS-TPR-BREACH).\", \"FD-3 sent 'address' to V-07 unencrypted in 76 batches, first on 2025-11-14, last on 2026-02-11.\", \"V-07 receives 'name' via FD-3: 76 batches from 2025-11-14 to 2026-02-11.\", \"FD-3 sent 'dob' to V-07 unencrypted in 76 batches, first on 2025-11-14, last on 2026-02-11.\", \"V-07 receives 'dob' via FD-3: 76 batches from 2025-11-14 to 2026-02-11.\", \"V-07 receives 'address' via FD-3: 76 batches from 2025-11-14 to 2026-02-11.\", \"FD-3 logs for V-07 are missing between 2026-01-04 and 2026-01-19 (15 days; normally every 1 days).\"], \"gaps\": [\"regulatory.notification.assess\"], \"hypotheses\": [{\"id\": null, \"statement\": null, \"status\": \"refuted\"}, {\"id\": null, \"statement\": null, \"status\": \"supported\"}, {\"id\": null, \"statement\": null, \"status\": \"partial\"}, {\"id\": null, \"statement\": null, \"status\": null}], \"objective\": \"Cobalt Data Services reported a security incident on 3 Feb. What is our exposure, did Cobalt meet its obligations, and are our controls adequate?\", \"unsupported\": []}",
+    "role": "user"
+   }
+  ],
+  "model": "gpt-5.4-mini-2026-03-17",
+  "schema": {
+   "properties": {
+    "narrative": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "narrative"
+   ],
+   "type": "object"
+  }
+ },
+ "response": {
+  "narrative": "Cobalt/V-07 is linked to a vendor data breach. FD-3 is active and sent name, address, and dob to V-07 in 76 batches from 2025-11-14 to 2026-02-11; address and dob were sent unencrypted. FD-1 is decommissioned and refuted. V-07 says it notified clients on 2026-02-04 within 24 h, but TPRM-04 says notice reached the bank on 2026-02-09, 144 h after discovery, and the vendor email went to a retired mailbox. V-07\u2019s SOC 2 assurance is lapsed. Contract terms require encryption and set notice to tprm-notices@harborbank.example; subcontracting is restricted, though another schedule says permitted. PrintNest is a fourth party with no supplied assessment. Regulatory notification assessment is a gap."
+ }
+}

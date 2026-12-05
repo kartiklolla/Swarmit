@@ -1,0 +1,30 @@
+{
+ "key": "997e89ebe53856637c90ed88fb1af0c9fec4b9454b4c681c42b6c42347b6cc00",
+ "request": {
+  "messages": [
+   {
+    "content": "You write a short summary of a third-party risk investigation for a human reviewer.\nUse only the facts provided. Do not add facts, numbers or conclusions that are not in the input.\nMention contradictions and gaps plainly. At most 120 words.\nReply with JSON: {\"narrative\": \"...\"}",
+    "role": "system"
+   },
+   {
+    "content": "{\"confidence\": 1.0, \"contradictions\": [], \"findings\": [\"V-07 receives 'dob' via FD-3: 351 batches from 2025-02-12 to 2026-02-11.\", \"FD-3 sent 'dob' to V-07 unencrypted in 86 batches, first on 2025-11-04, last on 2026-02-11.\", \"V-09 receives 'dob' via FD-9: 1 batches from 2025-08-14 to 2025-08-14.\", \"V-15 receives 'dob' via FD-5: 365 batches from 2025-02-12 to 2026-02-11.\", \"FD-9 sent 'dob' to V-09 unencrypted in 1 batches, first on 2025-08-14, last on 2025-08-14.\", \"FD-3 logs for V-07 are missing between 2026-01-04 and 2026-01-19 (15 days; normally every 1 days).\"], \"gaps\": [], \"hypotheses\": [], \"objective\": \"Has any other vendor received customer date-of-birth data in the last 12 months?\", \"unsupported\": []}",
+    "role": "user"
+   }
+  ],
+  "model": "gpt-5.4-mini-2026-03-17",
+  "schema": {
+   "properties": {
+    "narrative": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "narrative"
+   ],
+   "type": "object"
+  }
+ },
+ "response": {
+  "narrative": "Yes. V-07 receives dob via FD-3 in 351 batches from 2025-02-12 to 2026-02-11, and FD-3 sent dob to V-07 unencrypted in 86 batches from 2025-11-04 to 2026-02-11. V-09 receives dob via FD-9 in 1 batch on 2025-08-14, and FD-9 sent dob to V-09 unencrypted in that same batch. V-15 receives dob via FD-5 in 365 batches from 2025-02-12 to 2026-02-11. FD-3 logs for V-07 are missing between 2026-01-04 and 2026-01-19."
+ }
+}
