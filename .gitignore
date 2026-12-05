@@ -8,3 +8,8 @@ dist/
 build/
 target/
 .DS_Store
+!frontend/dist/
+frontend/refs/
+frontend/.claude/settings.local.json
+.claude/settings.local.json
+inspiration*
