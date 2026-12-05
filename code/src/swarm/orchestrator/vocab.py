@@ -56,6 +56,12 @@ SEED_TYPES = ("entity_set", "objective_spec", "time_window")
 POST_STAGES = ("evidence.challenge",)  # always run after the main swarm (PLAN §4.2)
 GOAL_TYPES = {"investigation": "risk_insight", "discovery": "coverage_map"}  # v1 D5
 
+# ── Contradictions (issue #11) ──────────────────────────────────────────────
+# Different predicates that state opposite facts about the same subject: a claim answering "yes" to the first
+# conflicts with any supporting claim of the second (Cobalt attests encryption in transit, AS-07-Q25, while
+# TransferLog shows fields sent unencrypted). Names are P3's claim predicates.
+OPPOSING_PREDICATES = {"attests_encryption_in_transit": "unencrypted_transfer"}
+
 # ── Limits and thresholds (PLAN §4.5, §5.1, §6.3) ───────────────────────────
 
 MAX_DEPTH = 3            # runtime recruitment depth

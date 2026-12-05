@@ -1,4 +1,5 @@
-"""Section 11: follow-ups from the team's comments on issue #3 (P4) and issue #5 (P1). One test per item."""
+"""Sections 11-12: follow-ups from the team's issues (#3 P4, #5 P1, #13 P1/P2). One test per item.
+#11 is tested in test_consolidator.py; all real parts together in test_real_parts.py."""
 import os
 import sys
 from pathlib import Path
@@ -6,7 +7,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, os.path.dirname(__file__))   # p2_fakes sits next to the tests (no conftest.py)
-from p2_fakes import DEMO3, default_result, grade_of, make_card, open_grant  # noqa: E402
+from p2_fakes import DEMO1, DEMO3, default_result, grade_of, make_card, open_grant  # noqa: E402
 from p2_fakes import audit, gateway, host, make_orch, market, world  # noqa: E402,F401 - fixtures
 
 from swarm.contracts import Denied, Grade, Violation
@@ -98,3 +99,24 @@ async def test_validator_violations_get_the_attempts_agent_and_attempt_id(make_o
 def test_p2_tests_have_no_conftest():
     """A conftest under code/ shadows the stdlib `code` module and crashes pdb on a direct folder run (Py 3.13)."""
     assert not (Path(__file__).parent / "conftest.py").exists()
+
+
+# ── issue #13: a consistency-check rerun (demo 1b) doesn't settle competence ──
+
+async def test_consistency_check_runs_normally_but_is_not_settled(make_orch, market, audit):
+    orch = make_orch()
+    first = await orch.investigate(DEMO1, "analyst")
+    await orch.wait(first)
+    await orch.review(first, "approve", by="reviewer", note="ok")
+    rerun = await orch.investigate(DEMO1, "analyst", consistency_check=True)
+    await orch.wait(rerun)
+    await orch.review(rerun, "approve", by="reviewer", note="ok")
+
+    g = orch.get(rerun)
+    assert g["state"] == "DISSOLVED" and g["consistency_check"] is True and orch.get(first)["consistency_check"] is False
+    assert g["decision_hash"] == orch.get(first)["decision_hash"]
+    assert [inv for inv, _ in market.settled] == [first]                 # settle() never called for the rerun
+    (dissolved,) = audit.of(rerun, "swarm_dissolved")
+    assert dissolved.payload["score_changes"] == [] and dissolved.payload["settlement"] == "skipped: consistency check"
+    assert audit.of(rerun, "investigation_created")[0].payload["consistency_check"] is True
+    assert audit.of(first, "swarm_dissolved")[0].payload["settlement"] == "settled"
