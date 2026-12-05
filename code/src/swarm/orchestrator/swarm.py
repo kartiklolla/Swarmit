@@ -676,15 +676,12 @@ class Swarm:
             return False
 
     def _seal(self) -> list[str]:
-        """Seal this swarm's own vault, and the root's once the whole family (root + children) is finished."""
-        if self.deps.seal_vault is None:
+        """PII tokens are keyed by the root investigation (P4, issue #3), and sealing any family member seals the
+        root's vault. So seal only the root, and only once the whole family (root + children) is finished."""
+        if self.deps.seal_vault is None or not (self.family_done is None or self.family_done()):
             return []
-        ids = {self.id} if self.id != self.root_id else set()
-        if self.family_done is None or self.family_done():
-            ids.add(self.root_id)
-        for inv in sorted(ids):
-            self.deps.seal_vault(inv)
-        return sorted(ids)
+        self.deps.seal_vault(self.root_id)
+        return [self.root_id]
 
 
 class SwarmGateway:

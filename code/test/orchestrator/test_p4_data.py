@@ -85,15 +85,17 @@ async def test_demo1_runs_on_real_catalogue(make_orch, market, audit):
 
 
 async def test_wired_to_real_p4_gateway(make_orch, market, audit, world):
-    """Real Gateway: tokenizer adapter, scope window format, access escalation round trip, revoke, seal."""
+    """Real Gateway: tokenizer adapter, scope format, access escalation round trip (public API only), revoke, seal."""
     gw = Gateway(audit)
     restricted_card = make_card("QuickCount").model_copy(update={
-        "tools": ["datashare.count", "customers.lookup"], "permissions": ["read:datashare", "read:customers"],
+        "tools": ["datashare.count", "incidents.search", "customers.lookup"],
+        "permissions": ["read:datashare", "read:incidents", "read:customers"],
         "data_classification_max": "restricted-pii"})
-    grants = {}
+    seen = {}
 
     def asking(env, w):
-        grants["gid"] = gid = w.last_gateway.open_grant(env, w.last_card)   # real grant from the real envelope
+        seen["env"] = env
+        gid = w.last_gateway.open_grant(env, w.last_card)          # real grant from P2's real envelope
         w.last_gateway.request_access(gid, "customers.lookup", "counts by data type")
         return default_result(env, w)
     world.scripts["QuickCount"] = asking
@@ -107,10 +109,16 @@ async def test_wired_to_real_p4_gateway(make_orch, market, audit, world):
     assert req.payload["data_class"] == "restricted-pii" and req.payload["approver_role"] == "reviewer"
     await orch.answer(req.request_id, "approve", by="reviewer.raj")
     await asyncio.sleep(0.01)
-    assert "customers.lookup" in gw._grants[grants["gid"]].escalated      # gateway unlocked the tool
+    # P4 carries the approval to the same agent's next attempt in this investigation
+    later = seen["env"].model_copy(update={"attempt_id": seen["env"].attempt_id + "-later"})
+    gid = gw.open_grant(later, restricted_card)
+    gw.call(gid, "incidents.search", {"entity_ids": ["V-07"]})               # reaches CUST-0007
+    (cust,) = gw.call(gid, "customers.lookup", {"customer_ids": ["CUST-0007"]}).records
+    assert cust.fields["name"].startswith("<NAME_")                         # unlocked, still tokenized
     await orch.wait(inv)
     await orch.review(inv, "approve", by="reviewer.raj", note="ok")
     assert orch.get(inv)["state"] == "DISSOLVED"
     revoked = audit.of(inv, "grants_revoked")[0].payload
     assert revoked["active_left"] == 0 and revoked["revoked"] >= 1
     assert {"grant_opened", "access_requested", "human_request_answered"} <= set(audit.types(inv))
+    assert orch.get(inv)["sealed"] == [inv]

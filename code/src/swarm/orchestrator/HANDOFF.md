@@ -21,7 +21,7 @@ Run the tests: `.venv/bin/python -m pytest -q` (venv at the repo root, gitignore
 | 10 | Fixes from the second /code-review (4 commits) | ✅ committed |
 
 The orchestrator part is feature-complete against PLAN §11.2. What remains is integration (app.py, with the team).
-Tests: 206 in the whole repo (162 of them P2's; 44 contract + P4 gateway), stable over repeated runs.
+Tests: 210 in the whole repo (162 of them P2's; 48 contract + P4 gateway), stable over repeated runs.
 
 **P2 "done when" (PLAN §11.2)**: each gets a `test_done_*` test, so `pytest -k done` lists them:
 1. demo-1-shaped flow reaches DISSOLVED (§7) · 2. an upgrade waits and is denied on timeout (§5) ·
@@ -134,6 +134,10 @@ Nothing in P4's push touches our folders or contracts.py. Things to wire or adju
   - A node running when new input arrives is accepted first, then re-run.
 - **Halt:** a closing swarm starts no new attempts.
 - **API:** `answer()` on the final-review ID raises ReviewError ("use review()"), not KeyError.
+- **After P4's issue-#3 fix (rebased onto it):**
+  - P4 keys tokens by `scope.root_investigation_id`, and `seal(id)` seals the root's vault, so P2 now seals
+    *only* the root, once the whole family is done (sealing a child's own ID would have closed the root early).
+  - The real-gateway test checks escalation carry-over through public calls only (no private fields).
 
 ## Section 9: review fixes (2026-12-05)
 

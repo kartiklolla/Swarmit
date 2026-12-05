@@ -143,7 +143,7 @@ async def test_root_vault_sealed_only_when_the_whole_family_is_done(make_orch, m
     child = await orch.review(root, "further", "reviewer", "dig deeper")
     assert root not in sealed                                    # child still running: root vault stays open
     await orch.wait(child, states=("DISSOLVED", "HALTED"))
-    assert sorted(sealed) == sorted([child, root])               # the halted child closed the family
+    assert sealed == [root]                                      # the halted child closed the family
 
 
 # ── robustness: one bad output never kills the investigation ────────────────
