@@ -26,12 +26,14 @@ from swarm.orchestrator import consolidator, vocab
 from swarm.orchestrator.blackboard import Blackboard
 from swarm.orchestrator.deps import OrchestratorConfig, OrchestratorDeps
 from swarm.orchestrator.intake import parse_objective
+from swarm.orchestrator.llm import llm_available
 from swarm.orchestrator.models import (TERMINAL_NODE_STATES, NodeState, ObjectiveSpec, Plan, PlanNode, RiskInsight,
                                        SwarmState, check_transition)
 from swarm.orchestrator.planner import Planner, is_wildcard
 
 FINISHED = (SwarmState.DISSOLVED, SwarmState.HALTED)
-VERDICTS = ("supported", "refuted", "unsupported")
+# P3's Challenge says upheld / contested / refuted / unsupported; "supported" kept for older challengers.
+VERDICTS = ("upheld", "supported", "contested", "refuted", "unsupported")
 
 
 class ReviewError(Exception):
@@ -53,6 +55,7 @@ class NodeRun:
     dirty_reruns: int = 0
     stale: bool = False    # a new input arrived while this node was running: re-run once it finishes
     rerun_pending: bool = False  # re-running; the earlier answer stays on the blackboard until the re-run succeeds
+    partial: tuple | None = None  # (q, result, listing, outcome) of the best failed attempt with no trust strike
 
     @property
     def capability(self) -> str:
@@ -281,6 +284,9 @@ class Swarm:
             self.outcomes.append(outcome)
             if ok:
                 return self._accept(n, res, listing, outcome)
+            if (res is not None and res.status != "failed" and not violations and res.claims and grade
+                    and grade.q > 0 and (n.partial is None or grade.q > n.partial[0])):
+                n.partial = (grade.q, res, listing, outcome)   # kept if the node ends as a gap (L2's 2 of 4)
             action = mp.on_failure(listing, grade, violations, n.history)
             listing = await self._recover(n, listing, grade, violations, action)
 
@@ -301,6 +307,8 @@ class Swarm:
     def _ctx(self) -> dict:
         """What the marketplace needs to filter candidates (keys listed in HANDOFF.md for P1)."""
         return {"investigation_id": self.id, "min_level": self.config.min_level, "domain": self.config.domain,
+                # L3 agents use the gateway's model, which may differ from the orchestrator's (ORCH_LLM_*)
+                "llm_available": llm_available(getattr(self.deps.gateway, "llm_client", self.llm)),
                 "budget_left": self.config.budget_cost - self.cost_spent, "exclude_agents": [],
                 "producers": sorted({c["agent_id"] for c in self.bb.claims.values()})}
 
@@ -379,8 +387,17 @@ class Swarm:
                                          "reason": reason, "kept_previous": True, **extra})
             return
         n.state, n.reason = state, reason
+        if n.partial is not None and state == NodeState.GAP:   # a gap, but the best partial answer still counts
+            q, res, listing, outcome = n.partial
+            outcome["claim_ids"] = self.bb.add_claims(res.claims, agent_id=listing[0], task_id=n.task_id,
+                                                      capability=n.capability)
+            for t in sorted(res.artifacts):
+                if res.artifacts[t]:
+                    self.bb.post(t, res.artifacts[t], n.task_id)
+            n.reason = f"{reason}; partial answer kept from {listing[0]} {listing[1]} (quality {q:g})"
+            extra = {**extra, "kept_partial": {"listing": list(listing), "q": q, "claims": len(outcome["claim_ids"])}}
         self.emit("capability_gap", {"stage": stage, "capability": n.capability, "task_id": n.task_id,
-                                     "reason": reason, **extra})
+                                     "reason": n.reason, **extra})
 
     # ── adaptation (D6): a new artifact type reveals a new need ─────────────
 

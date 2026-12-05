@@ -1,4 +1,7 @@
-"""P3 tests run the agents against P4's real gateway, data (data/evidence) and agent cards
+"""Shared fixtures for P3's tests (not a conftest.py: pytest would import one as code.test.agents.conftest,
+which shadows the stdlib `code` module and crashes pdb on a direct `pytest code/test/agents` run).
+
+P3 tests run the agents against P4's real gateway, data (data/evidence) and agent cards
 (data/registry/agents.yaml). Scenario scopes mirror data/scenarios.yaml as the orchestrator would set them."""
 from __future__ import annotations
 

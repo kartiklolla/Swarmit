@@ -62,7 +62,7 @@ class _TransferLogAgent(BaseAgent):
             findings.append(c.model_dump(mode="json") | {"feed_id": feed})
         for (vendor, feed, fld), recs in sorted(plain.items()):
             c = self.claim(vendor, "unencrypted_transfer", f"{feed} sent '{fld}' to {vendor} unencrypted in "
-                           f"{len(recs)} batches, first on {recs[0].ts}, last on {recs[-1].ts}.", [recs[0], recs[-1]],
+                           f"{len(recs)} batches between {recs[0].ts} and {recs[-1].ts} (the window checked).", [recs[0], recs[-1]],
                            value=fld, patterns=["unencrypted fields"], event_time=recs[0].ts)
             findings.append(c.model_dump(mode="json") | {"feed_id": feed, "first_seen": recs[0].ts,
                                                          "batches": len(recs)})

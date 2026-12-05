@@ -1,0 +1,58 @@
+{
+ "key": "cf08558e9d1eb1f4426feacf2d8ec57d37a9dee78f051d13bb661b9b34355db6",
+ "request": {
+  "messages": [
+   {
+    "content": "You are the planner of a bank's agent-swarm marketplace for third-party (vendor) risk.\nGiven an investigation request, choose the capabilities needed to answer it.\nRules:\n- Use only capability IDs from the catalogue. Never invent IDs.\n- Choose what the question needs; prerequisites are added automatically from consumes/produces.\n- Do not choose evidence.challenge; it always runs at the end.\n- Reply with JSON: {\"capabilities\": [ids], \"rationale\": \"one short paragraph\"}.",
+    "role": "system"
+   },
+   {
+    "content": "{\"catalogue\": [{\"consumes\": [\"entity_set\"], \"description\": \"Read vendor assurance material - security questionnaires, SOC 2 reports, vendor attestations - and report what the vendor claims.\", \"id\": \"evidence.assessment.read\", \"produces\": [\"assessment_findings\"]}, {\"consumes\": [\"claims\"], \"description\": \"Re-check every claim's citations, look for counter-evidence and contradictions, and give each claim a verdict.\", \"id\": \"evidence.challenge\", \"produces\": [\"verdicts\"]}, {\"consumes\": [\"entity_set\"], \"description\": \"Read vendor contracts and extract the security-relevant clauses; report named subcontractors as vendor references.\", \"id\": \"evidence.contract.review\", \"produces\": [\"contract_findings\", \"vendor_ref\"]}, {\"consumes\": [\"entity_set\", \"time_window\"], \"description\": \"Scan outbound data-transfer logs for a vendor or data type over a time window; report fields sent and whether they were encrypted.\", \"id\": \"evidence.transfers.scan\", \"produces\": [\"transfer_findings\"]}, {\"consumes\": [\"entity_set\", \"dependency_graph\"], \"description\": \"Count how many customers' records a vendor holds, by data type, from data-sharing aggregates.\", \"id\": \"exposure.count\", \"produces\": [\"exposure_count\"]}, {\"consumes\": [\"entity_set\"], \"description\": \"Map a vendor's dependencies - services, business processes, applications, data feeds, data types and covering controls.\", \"id\": \"kg.dependencies\", \"produces\": [\"dependency_graph\"]}, {\"consumes\": [\"contract_findings\", \"assessment_findings\", \"transfer_findings\", \"taxonomy_class\"], \"description\": \"Check facts about a vendor against third-party risk and security policies; report each clause as met or breached.\", \"id\": \"policy.check\", \"produces\": [\"policy_findings\"]}, {\"consumes\": [\"hypotheses\"], \"description\": \"Advise whether the incident must be notified to regulators, using privileged legal analysis.\", \"id\": \"regulatory.notification.assess\", \"produces\": [\"notification_view\"]}, {\"consumes\": [\"dependency_graph\", \"contract_findings\", \"transfer_findings\", \"assessment_findings\"], \"description\": \"Build competing exposure hypotheses from dependencies and findings, rank them by evidence, and rate severity.\", \"id\": \"risk.analyze\", \"produces\": [\"hypotheses\"]}, {\"consumes\": [\"entity_set\", \"objective_spec\"], \"description\": \"Classify a third-party event into the bank's risk taxonomy (L1/L2/L3 path) and name the risk categories it touches.\", \"id\": \"risk.taxonomy.classify\", \"produces\": [\"taxonomy_class\"]}, {\"consumes\": [\"vendor_ref\"], \"description\": \"Assess a fourth party (a vendor's subcontractor) from contracts, public notices and any assurance supplied.\", \"id\": \"third_party.fourth_party.assess\", \"produces\": [\"assessment_findings\"]}], \"evidence_sources\": [{\"args\": [\"vendor_id\"], \"data_class\": \"internal\", \"source\": \"assessments\", \"tool\": \"assessments.get\"}, {\"args\": [\"entity_ids\"], \"data_class\": \"internal\", \"source\": \"changes\", \"tool\": \"changes.search\"}, {\"args\": [\"vendor_id\"], \"data_class\": \"internal\", \"source\": \"contracts\", \"tool\": \"contracts.get\"}, {\"args\": [\"customer_ids\"], \"data_class\": \"restricted-pii\", \"source\": \"customers\", \"tool\": \"customers.lookup\"}, {\"args\": [\"vendor_id\", \"data_types\"], \"data_class\": \"internal\", \"source\": \"datashare\", \"tool\": \"datashare.count\"}, {\"args\": [\"entity_ids\", \"hops\", \"edge_types\"], \"data_class\": \"internal\", \"source\": \"graph\", \"tool\": \"graph.neighbors\"}, {\"args\": [\"entity_ids\", \"window\"], \"data_class\": \"internal\", \"source\": \"incidents\", \"tool\": \"incidents.search\"}, {\"args\": [\"matter_id\"], \"data_class\": \"restricted-privileged\", \"source\": \"legal_notes\", \"tool\": \"legal.notes\"}, {\"args\": [\"query\", \"window\"], \"data_class\": \"public\", \"source\": \"notices\", \"tool\": \"notices.search\"}, {\"args\": [\"ids\", \"topic\"], \"data_class\": \"internal\", \"source\": \"policies\", \"tool\": \"policies.get\"}, {\"args\": [], \"data_class\": \"internal\", \"source\": \"taxonomy\", \"tool\": \"taxonomy.get\"}, {\"args\": [\"vendor_ids\", \"fields\", \"window\"], \"data_class\": \"internal\", \"source\": \"transfers\", \"tool\": \"transfers.search\"}, {\"args\": [\"vendor_ids\"], \"data_class\": \"internal\", \"source\": \"entities\", \"tool\": \"vendors.get\"}], \"objective\": \"Cobalt Data Services reported a security incident on 3 Feb. What is our exposure, did Cobalt meet its obligations, and are our controls adequate?\", \"spec\": {\"entity_ids\": [\"V-07\"], \"objective_type\": \"investigation\", \"requested_outputs\": [\"controls\", \"exposure\", \"obligations\"], \"time_window\": {\"days\": 90, \"end\": \"2026-02-11\", \"start\": \"2025-11-14\"}}}",
+    "role": "user"
+   }
+  ],
+  "model": "gpt-5.4-mini-2026-03-17",
+  "schema": {
+   "properties": {
+    "capabilities": {
+     "items": {
+      "enum": [
+       "evidence.assessment.read",
+       "evidence.challenge",
+       "evidence.contract.review",
+       "evidence.transfers.scan",
+       "exposure.count",
+       "kg.dependencies",
+       "policy.check",
+       "regulatory.notification.assess",
+       "risk.analyze",
+       "risk.taxonomy.classify",
+       "third_party.fourth_party.assess"
+      ],
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "rationale": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "capabilities"
+   ],
+   "type": "object"
+  }
+ },
+ "response": {
+  "capabilities": [
+   "kg.dependencies",
+   "evidence.contract.review",
+   "evidence.assessment.read",
+   "evidence.transfers.scan",
+   "risk.taxonomy.classify",
+   "policy.check",
+   "risk.analyze"
+  ],
+  "rationale": "To answer exposure, obligations, and control adequacy for Cobalt, we need dependency mapping, contract clause extraction, assurance review, outbound transfer scanning, taxonomy classification, policy evaluation, and risk analysis to synthesize the evidence into exposure and control conclusions."
+ }
+}

@@ -1,6 +1,12 @@
 """The subprocess agent host, against P4's real gateway: isolation, protocol, signing, safety kill, crashes."""
 from __future__ import annotations
 
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(__file__))   # agent_fixtures sits next to the tests (no conftest.py)
+from agent_fixtures import audit, gw, h, run  # noqa: E402,F401  (pytest fixtures)
+
 import time
 
 import pytest

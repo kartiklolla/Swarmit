@@ -1,0 +1,46 @@
+{
+ "key": "49402b2a48369ff5bc18a8428672a2d01baa70ecedc81b73dd1ce7d9b05b03ad",
+ "request": {
+  "messages": [
+   {
+    "content": "You classify a bank third-party-risk question into requested outputs. Choose only from this list:\n- exposure: which of our data, processes or customers are exposed, and through which path\n- obligations: whether the vendor met its contractual and policy obligations (e.g. breach notice)\n- controls: whether our controls over the vendor are adequate\n- subcontracting: whether the vendor may or does subcontract (fourth parties)\n- notification_terms: how quickly the vendor must notify us of a breach\n- record_count: how many customer records a vendor holds, by data type\n- data_recipients: which vendors received a given kind of data",
+    "role": "system"
+   },
+   {
+    "content": "Cobalt Data Services reported a security incident on 3 Feb. What is our exposure, did Cobalt meet its obligations, and are our controls adequate?",
+    "role": "user"
+   }
+  ],
+  "model": "gpt-5.4-mini-2026-03-17",
+  "schema": {
+   "properties": {
+    "requested_outputs": {
+     "items": {
+      "enum": [
+       "exposure",
+       "obligations",
+       "controls",
+       "subcontracting",
+       "notification_terms",
+       "record_count",
+       "data_recipients"
+      ],
+      "type": "string"
+     },
+     "type": "array"
+    }
+   },
+   "required": [
+    "requested_outputs"
+   ],
+   "type": "object"
+  }
+ },
+ "response": {
+  "requested_outputs": [
+   "exposure",
+   "obligations",
+   "controls"
+  ]
+ }
+}

@@ -33,7 +33,13 @@ Or in Docker: `docker build -t swarm . && docker run --rm -p 8080:8080 --env-fil
 | `POST /api/requests/{request_id}` | Approve/deny buttons. `{"decision": "approve"\|"deny", "by": str}` |
 | `POST /api/investigations/{id}/review` | Final review. `{"decision": "approve"\|"reject"\|"further", "by": str, "note"?: str, "rejected_claims"?: [claim_id], "insight_hash": str}` → `{"child_id"}` (set for `further`: a new linked investigation) |
 | `GET /api/agents` | Marketplace scoreboard |
-| `GET /health` | `{"status": "ok", "llm_configured": bool}`; show a small "LLM on/off" badge |
+| `GET /api/investigations` | Every investigation so far (id, state, objective, hashes, verdict): survives a page reload |
+| `GET /api/investigations/{id}/audit` | The whole hash chain as JSON, `verified`, and the signed checkpoint(s) with `valid`: a "Verify audit trail" button and download |
+| `GET /api/catalog?q=` | Searchable registry: every agent card (levels, cost, SLA, tools, permissions, domains, limitations, health) and capability matching the words in `q` |
+| `GET /api/capabilities/{id}/candidates` | Who the marketplace would pick for a capability now, and why not each of the others |
+| `POST /api/agents/{agent_id}/reinstate` | Lift a quarantine. `{"by": str, "note"?: str}`; approvers only |
+| `POST /api/reset` | Rehearsal reset: scores, trust and quarantine back to their seeds; audit and past investigations kept. `{"by": str}`; approvers only; 409 while a swarm is running |
+| `GET /health` | `{"status": "ok", "llm_configured": bool, "llm_available": bool}`; show a small "LLM on/off" badge (`llm_available` is also true when recorded answers can be replayed) |
 
 Status codes to handle:
 
@@ -41,8 +47,9 @@ Status codes to handle:
 |---|---|---|
 | `201`/`200` | done | |
 | `404` | unknown investigation or request (or the request was already answered) | refresh |
-| `409` | refused by a rule | the `detail` text, e.g. `"the requester cannot approve this request (maker-checker)"` |
-| `422` | bad input (empty prompt, unknown decision) | the field error |
+| `403` | not an approver (reinstate, reset) | the `detail` text |
+| `409` | refused by a rule | the `detail` text, e.g. `"the requester cannot approve this request (maker-checker)"` or `"someone.else is not an approver"` |
+| `422` | bad input (empty prompt, unknown decision), or a question that isn't about vendor risk | the `detail` text (for an off-topic question it says what the marketplace answers) |
 
 `GET /api/info`:
 
@@ -146,7 +153,8 @@ Top-level fields: `investigation_id`, `state`, `requester`, `parent_id`, `childr
 
 ## 4. Live timeline: `GET /api/investigations/{id}/events`
 
-Server-Sent Events, numbered from 0, hash-chained. Each message:
+Server-Sent Events, numbered from 0, hash-chained, each with a UTC timestamp `ts` (also hashed). Runs finish in
+about a second, so replay the timeline at a readable pace rather than as it arrives. Each message:
 
 ```
 id: 17
@@ -205,7 +213,10 @@ One row per (capability, agent, level):
 - **A "who am I" switch.** The analyst (`requester`) starts investigations; the reviewer approves and
   reviews. The same person can't do both: the server answers `409` (maker-checker). Use the names from
   `/api/info`.
-- **Approvals time out.** `timeout_s` (120 s) is in the `human_request_opened` event; no answer means deny.
+- **Only approvers approve.** The demo reviewer (`APPROVERS` in `.env`, default `reviewer.raj`) is the only
+  name allowed to approve requests, review, reinstate or reset; anyone else gets `409`/`403`.
+- **Approvals time out.** `timeout_s` (600 s by default, `APPROVAL_TIMEOUT_S`) is in the `human_request_opened`
+  event; no answer means deny. Show a countdown.
   Show a countdown.
 - **Bind the review.** Send the `insight_hash` the reviewer was looking at; a changed report is refused.
 - **Redacted data.** Text like `<NAME_ab12cd34>` stands for customer data. Show it as a redacted chip;
@@ -232,7 +243,12 @@ One row per (capability, agent, level):
 
 ## 8. Known limits
 
-- Off-topic prompts (e.g. "weather in Paris") still run instead of being refused (P2).
-- Questions about vendors other than Cobalt give thin answers until P4 adds more data.
+- **The marketplace learns, so each demo shows its beat once per reset.** After demo 3 QuickCount is
+  quarantined, after demo 4 TransferLog-O is preferred, so a second run picks the better agent straight
+  away (worth showing as learning). Before a rehearsal or a repeat, call `POST /api/reset`.
+- **Without an LLM, L3 is never offered** (no key and no recorded answers): demo 2 then stops at L2 and its
+  2 clauses are kept as a partial answer.
+- **Scores change at dissolution** (after the final review), except trust strikes, which are immediate.
+  So the UI must send the final review, or the score changes of demos 2 and 4 never appear.
 - A server restart loses all investigations: the audit ledger is in memory.
 - There is no login: `requester` and `by` are names the caller states.

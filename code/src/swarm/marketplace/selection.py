@@ -10,6 +10,7 @@ the older names in brackets still work::
       "budget_left": int,               # [budget: int | {"cost": int}] cost units left; level cost must fit
       "producers": [str],               # [producer_agents] agents that made claims so far (maker-checker)
       "exclude_agents": [str],          # already tried on this node
+      "llm_available": bool,            # False: L3 (kind "llm") listings are ineligible (issue #10)
       "output_type": str,               # type the node must produce; must be in card.produces
       "required_permissions": [str],    # must all be in card.permissions
       "data_clearance": str,            # extra per-task clearance on top of the registry access policy
@@ -99,6 +100,9 @@ def eligibility_reasons(registry: Registry, book: ScoreBook, cap: Capability, li
 
     if book.is_quarantined(agent_id):
         reasons.append(f"Quarantined ({book.quarantine_reason(agent_id)}).")
+
+    if spec.kind == "llm" and ctx.get("llm_available") is False:
+        reasons.append("Needs an LLM, and none is configured.")
 
     budget = _budget(ctx)
     if budget is not None and spec.cost > budget:

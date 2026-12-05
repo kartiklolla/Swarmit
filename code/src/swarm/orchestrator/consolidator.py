@@ -174,6 +174,17 @@ def _narrative(llm: LLM, ins: RiskInsight) -> str | None:
     return text.strip()[:2000] if isinstance(text, str) and text.strip() else None
 
 
+def _hypothesis_line(h: dict) -> str:
+    """P3's RiskAnalysis shape: hypothesis_id, vendor, path, status, data_types, unencrypted, severity; plus one
+    {"hypothesis_id": "overall", "severity", "most_likely"} summary row."""
+    if h.get("hypothesis_id") == "overall":
+        return f"- Overall severity {h.get('severity')}; most likely path: {h.get('most_likely') or 'none'}"
+    data = ", ".join(h.get("data_types") or []) or "no data seen"
+    plain = f"; unencrypted: {', '.join(h['unencrypted'])}" if h.get("unencrypted") else ""
+    return (f"- {h.get('hypothesis_id')}: {h.get('vendor')} via {h.get('path')}, {str(h.get('status')).upper()} "
+            f"(severity {h.get('severity')}; {data}{plain})")
+
+
 def render_markdown(ins: RiskInsight) -> str:
     """What the human reviewer reads."""
     lines = [f"# Risk insight {ins.investigation_id}", "", f"**Objective:** {ins.objective}", "",
@@ -184,8 +195,7 @@ def render_markdown(ins: RiskInsight) -> str:
         cites = ", ".join(c["evidence_id"] for c in f["citations"])
         lines.append(f"- {f['statement']} [{cites}] ({f['agent_id']}, challenge: {f['verdict']})")
     if ins.hypotheses:
-        lines += ["", "## Hypotheses"] + [f"- {h.get('id')}: {h.get('statement')} ({h.get('status')})"
-                                          for h in ins.hypotheses]
+        lines += ["", "## Hypotheses"] + [_hypothesis_line(h) for h in ins.hypotheses]
     for title, items in (("Contradictions", [f"{k['subject']} / {k['predicate']}" for k in ins.contradictions]),
                          ("Unsupported claims", [f"{u['claim_id']}: {u['why']}" for u in ins.unsupported]),
                          ("Gaps", [f"{g.get('capability') or g.get('type')}: {g['reason']}" for g in ins.gaps]),

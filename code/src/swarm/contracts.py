@@ -202,6 +202,7 @@ class Event(BaseModel):
     payload: dict
     prev_hash: str
     hash: str
+    ts: str = ""  # UTC time the ledger appended it (ISO 8601); hashed with the body
 
 
 class Denied(Exception):

@@ -80,7 +80,9 @@ eligible, the start level is L1; rank by score, ties broken by lower cost, then 
 - trust strike → result discarded, swap to the next-ranked agent (no upgrade offered);
 - low quality or too slow → **ask a human** to approve an upgrade of the same agent by one level; if the
   upgrade didn't improve the grade, swap;
-- upgrade declined or not answered within 120 s (default deny) → swap;
+- upgrade declined or not answered in time (`APPROVAL_TIMEOUT_S`, 600 s; default deny) → swap;
+- an L3 (LLM) upgrade is never offered when no LLM is configured and no recorded answers exist, so an agent
+  never loses score for a missing key; a task that ends as a gap keeps its best partial answer;
 - crash or hang → retry once, then swap;
 - no candidate left, or 4 attempts on the task → capability gap.
 
@@ -89,6 +91,8 @@ eligible, the start level is L1; rank by score, ties broken by lower cost, then 
 code; the LLM runs at temperature 0, its planning choices come from closed lists, and its free-text
 summary is labelled "unvalidated". Each run shows a **decision hash**, and
 rerunning the question shows the same hash. A rerun marked as a consistency check does not move scores.
+The marketplace learns, though: after demo 3 QuickCount is quarantined and after demo 4 TransferLog-O is
+preferred, so each demo shows its beat once until `POST /api/reset` restores the starting scores.
 
 **The four demos** ([`data/scenarios.yaml`](data/scenarios.yaml)), all run end to end by the tests:
 
@@ -135,6 +139,11 @@ python code/scripts/run_demos.py "Is Meridian KYC's SOC 2 report current?"   # a
 | `POST /api/requests/{id}` | approve or deny an upgrade or a data-access request |
 | `POST /api/investigations/{id}/review` | final review: approve, reject or ask for more |
 | `GET /api/agents` | marketplace scoreboard: score, trust, competence, quarantine |
+| `GET /api/catalog?q=` | searchable registry: agent cards and capabilities |
+| `GET /api/capabilities/{id}/candidates` | who would be picked now, and why not each other agent |
+| `GET /api/investigations` | every investigation so far |
+| `GET /api/investigations/{id}/audit` | the full hash chain, whether it verifies, the signed checkpoint |
+| `POST /api/agents/{id}/reinstate`, `POST /api/reset` | lift a quarantine; reset scores for a rehearsal (approvers only) |
 | `GET /api/info`, `GET /health` | example questions and demo users; health check |
 
 **Environment** ([`.env.example`](.env.example)):
@@ -143,10 +152,13 @@ python code/scripts/run_demos.py "Is Meridian KYC's SOC 2 report current?"   # a
 |---|---|
 | `APP_PORT` | API port (8080) |
 | `CORS_ORIGINS` | browser origins allowed to call the API (`*` by default) |
-| `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` | any OpenAI-compatible endpoint (OpenAI, Groq, OpenRouter, Ollama); empty = no LLM |
+| `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` | the L3 agents' model (the gateway holds it): any OpenAI-compatible endpoint (OpenAI, Groq, OpenRouter, Ollama); empty = no LLM |
+| `ORCH_LLM_BASE_URL`, `ORCH_LLM_API_KEY`, `ORCH_LLM_MODEL` | optional: the orchestrator's own model (planner, intake), e.g. OpenAI while agents use Groq; `ORCH_LLM_MODEL` empty = share `LLM_*` |
 | `LLM_CACHE` | `readonly` (default): replay recorded LLM answers, call live only on a miss; `readwrite`: also record; `off`: always live |
+| `APPROVAL_TIMEOUT_S` | seconds a human request waits before it counts as denied (600) |
+| `APPROVERS` | names allowed to approve, review, reinstate and reset (comma-separated; default the demo reviewer) |
 
-Without an LLM everything runs deterministically except L3 agents, which fail cleanly.
+Without an LLM everything runs deterministically; L3 upgrades are simply not offered.
 
 ## Tech stack
 - **Frontend:** in progress (it reads only the API above).
@@ -155,7 +167,7 @@ Without an LLM everything runs deterministically except L3 agents, which fail cl
 - **Database:** none. Evidence and registry are versioned files in [`data/`](data/) (YAML and JSON lines,
   1,956 synthetic evidence records); the audit chain is held in memory.
 - **Other:** any OpenAI-compatible LLM API (optional), `cryptography` (Ed25519 signatures), `httpx`, PyYAML,
-  pytest (484 tests, all offline). Docker image: `python:3.12-slim`, non-root, `tini`, health check.
+  pytest (494 tests, all offline). Docker image: `python:3.12-slim`, non-root, `tini`, health check.
 
 ## Security
 - **Secrets** come only from the environment (`.env`, never committed; `.dockerignore` keeps it out of the
@@ -179,7 +191,8 @@ Without an LLM everything runs deterministically except L3 agents, which fail cl
   quotes from records served to that agent.
 - **Audit**: every step is an event in a per-investigation SHA-256 hash chain (any edit breaks it), closed
   by an Ed25519-signed checkpoint.
-- **Known limits**: no login (requester and reviewer are stated names; maker-checker compares them); the
+- **Known limits**: no login (requester and reviewer are stated names; maker-checker compares them, and only
+  names in `APPROVERS` may approve); the
   audit chain is in memory, so a restart loses past investigations.
 
 ## Team

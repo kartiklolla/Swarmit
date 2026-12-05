@@ -1,0 +1,82 @@
+{
+ "key": "c338cee8111ad7a6855a35bd03d6ab120c6262a858d4325ffa98a130e0755df3",
+ "request": {
+  "messages": [
+   {
+    "content": "You are the contract-reader agent (evidence.contract.review). Find the clauses on: incident_notification, subcontracting. Value: notice period in hours for incident_notification; permitted/restricted/prohibited for subcontracting; a short summary for encryption and audit_rights. Use only these predicates: incident_notification, subcontracting. For every claim give the evidence_id, the value (the specific answer, as instructed), and an exact quote copied from that record's text. Do not use outside knowledge.",
+    "role": "system"
+   },
+   {
+    "content": "[{\"id\": \"CT-PN-A11\", \"text\": \"Article 11 - Inspection. Cobalt, and any client of Cobalt, may examine PrintNest's premises and records once a year.\"}, {\"id\": \"CT-PN-A14\", \"text\": \"Article 14 - Remuneration. Cobalt pays PrintNest per thousand items enclosed.\"}, {\"id\": \"CT-PN-A2\", \"text\": \"Article 2 - Purpose. PrintNest produces and encloses printed matter from files entrusted by Cobalt.\"}, {\"id\": \"CT-PN-A4\", \"text\": \"Article 4 - Further Parties. PrintNest may bring in onward providers for any part of the work, provided Cobalt is told in writing beforehand.\"}, {\"id\": \"CT-PN-A7\", \"text\": \"Article 7 - Occurrences. Should any entrusted file be reached by persons without authority, PrintNest will advise Cobalt within five (5) business days of becoming aware.\"}, {\"id\": \"CT-PN-A9\", \"text\": \"Article 9 - Safeguards. Files at rest are held on encrypted volumes; files in motion travel over secured channels.\"}]",
+    "role": "user"
+   }
+  ],
+  "model": "openai/gpt-oss-120b",
+  "schema": {
+   "properties": {
+    "claims": {
+     "items": {
+      "properties": {
+       "evidence_id": {
+        "type": "string"
+       },
+       "predicate": {
+        "enum": [
+         "incident_notification",
+         "subcontracting"
+        ],
+        "type": "string"
+       },
+       "quote": {
+        "type": "string"
+       },
+       "statement": {
+        "type": "string"
+       },
+       "subject": {
+        "type": "string"
+       },
+       "value": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "subject",
+       "predicate",
+       "value",
+       "statement",
+       "evidence_id",
+       "quote"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    }
+   },
+   "required": [
+    "claims"
+   ],
+   "type": "object"
+  }
+ },
+ "response": {
+  "claims": [
+   {
+    "evidence_id": "CT-PN-A7",
+    "predicate": "incident_notification",
+    "quote": "Should any entrusted file be reached by persons without authority, PrintNest will advise Cobalt within five (5) business days of becoming aware.",
+    "statement": "PrintNest must notify Cobalt within five business days of becoming aware of unauthorized access.",
+    "subject": "PrintNest",
+    "value": "120 hours"
+   },
+   {
+    "evidence_id": "CT-PN-A4",
+    "predicate": "subcontracting",
+    "quote": "PrintNest may bring in onward providers for any part of the work, provided Cobalt is told in writing beforehand.",
+    "statement": "PrintNest may engage onward providers for any part of the work, provided Cobalt is informed in writing beforehand.",
+    "subject": "PrintNest",
+    "value": "permitted with prior written notice"
+   }
+  ]
+ }
+}

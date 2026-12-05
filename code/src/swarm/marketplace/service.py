@@ -198,11 +198,17 @@ class MarketplaceService:
                 self._struck.add(key)
                 v = group[0]
                 self._discarded.add(v.attempt_id)
+                card = self.registry.card(v.agent_id)
+                listings = [((v.agent_id, lv), cap) for cap in card.capabilities for lv in card.levels]
+                before = {f"{lst[1]}:{cap}": self.book.score(lst, cap) for lst, cap in listings}
                 tc = self.book.strike(v.agent_id, v.kind)
                 rec = {"kind": "trust", "agent_id": v.agent_id, "attempt_id": v.attempt_id,
                        "violation": v.kind, "detail": "; ".join(x.detail for x in group),
                        "count": len(group), "trust_before": tc.before,
-                       "trust_after": tc.after, "result_discarded": True}
+                       "trust_after": tc.after, "result_discarded": True,
+                       # every listing of the agent moves with its trust: {"L1:exposure.count": [92, 28]}
+                       "scores": {k: [before[k], self.book.score(lst, cap)]
+                                  for (lst, cap), k in zip(listings, before)}}
                 changes.append(rec)
                 self._emit(investigation_id, "score_changed", rec)
                 if tc.newly_quarantined:
@@ -237,6 +243,17 @@ class MarketplaceService:
                                                               "trust_before": before,
                                                               "trust": self.book.trust(agent_id)})
             return True
+
+    def reset_scores(self, by: str) -> None:
+        """Rehearsal reset: trust, competence and quarantine back to the qualification seeds; audited on the
+        marketplace chain. The audit ledger itself is untouched."""
+        if not by:
+            raise ValueError("a reset needs the human in 'by'")
+        with self._lock:
+            self.book = ScoreBook(self.registry)
+            self._select_ctx.clear()
+            self._emit(None, "score_changed", {"reset": True, "by": by,
+                                               "reason": "all scores reset to their qualification seeds"})
 
     # ── recovery ────────────────────────────────────────────────────────────
 
