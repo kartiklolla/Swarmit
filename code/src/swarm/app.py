@@ -13,12 +13,22 @@ Endpoints:
     POST /api/investigations/{id}/review      {"decision": "approve"|"reject"|"further", "by", "note"?,
                                                "rejected_claims"?, "insight_hash"?} -> {"child_id"}
     GET  /api/agents                          marketplace scoreboard: score, trust, competence, quarantine
+    GET  /api/investigations                  every investigation so far: id, state, objective, hashes
+    GET  /api/investigations/{id}/audit       the full hash chain, whether it verifies, the signed checkpoint
+    GET  /api/catalog?q=                      searchable registry: agent cards and capabilities
+    GET  /api/capabilities/{id}/candidates    who the marketplace would pick now, and why not the others
+    POST /api/agents/{agent_id}/reinstate     {"by": str, "note"?: str}  lift a quarantine (approvers only)
+    POST /api/reset                           {"by": str}  scores back to their seeds for a rehearsal (approvers)
+
+Human gates: APPROVAL_TIMEOUT_S (default 600) before an unanswered request counts as deny; APPROVERS
+(comma-separated, default the demo reviewer) are the only names that may approve, review, reinstate or reset.
 
 There is no login: "requester" and "by" are names the caller states; maker-checker compares them.
 """
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 from pathlib import Path
 from types import SimpleNamespace
@@ -36,7 +46,7 @@ from swarm.gateway.gateway import Gateway
 from swarm.marketplace import AuditLedger, MarketplaceService, Registry
 from swarm.orchestrator import registry as data
 from swarm.orchestrator.deps import OrchestratorConfig, OrchestratorDeps
-from swarm.orchestrator.llm import LLMClient
+from swarm.orchestrator.llm import LLMClient, llm_available
 from swarm.orchestrator.orchestrator import Orchestrator, OutOfDomain
 from swarm.orchestrator.swarm import ReviewError
 
@@ -61,6 +71,10 @@ def llm_from_env() -> LLMClient:
     return llm
 
 
+def approvers(settings: dict) -> frozenset[str]:
+    return frozenset(a.strip() for a in os.getenv("APPROVERS", settings["reviewer"]).split(",") if a.strip())
+
+
 def build(llm=FROM_ENV) -> SimpleNamespace:
     """The real parts, wired once (P1's wiring from issue #5). `llm=None` runs without a model."""
     llm = llm_from_env() if llm == FROM_ENV else llm
@@ -75,7 +89,9 @@ def build(llm=FROM_ENV) -> SimpleNamespace:
         cards=market.card, checkpoint=ledger.checkpoint, llm=llm, entity_index=data.load_entity_index(),
         sources=data.load_sources(), discovery_entities=data.load_vendor_ids(),
         tokenize=data.p4_tokenizer(gateway), seal_vault=gateway.seal),
-        OrchestratorConfig(asof=settings["as_of"], domain=settings["domain"]))
+        OrchestratorConfig(asof=settings["as_of"], domain=settings["domain"],
+                           approval_timeout_s=float(os.getenv("APPROVAL_TIMEOUT_S", "600")),
+                           approvers=approvers(settings)))
     return SimpleNamespace(orch=orch, market=market, ledger=ledger, gateway=gateway, settings=settings, llm=llm)
 
 
@@ -88,6 +104,11 @@ class NewInvestigation(BaseModel):
 class Answer(BaseModel):
     decision: Literal["approve", "deny"]
     by: str = Field(min_length=1, max_length=100)
+
+
+class Actor(BaseModel):
+    by: str = Field(min_length=1, max_length=100)
+    note: str = Field(default="", max_length=2000)
 
 
 class Review(BaseModel):
@@ -118,7 +139,8 @@ def create_app(llm=FROM_ENV) -> FastAPI:
 
     @app.get("/health")
     def health():
-        return {"status": "ok", "llm_configured": bool(s.llm and s.llm.api_key and s.llm.base_url and s.llm.model)}
+        return {"status": "ok", "llm_configured": bool(s.llm and s.llm.api_key and s.llm.base_url and s.llm.model),
+                "llm_available": llm_available(s.llm)}  # a key, or recorded answers to replay
 
     @app.post("/api/investigations", status_code=201)
     async def investigate(body: NewInvestigation):
@@ -175,6 +197,62 @@ def create_app(llm=FROM_ENV) -> FastAPI:
     @app.get("/api/agents")
     def agents():
         return s.market.scoreboard()
+
+    def approver_or_403(by: str) -> None:
+        if by not in s.orch.config.approvers:
+            raise HTTPException(403, f"{by} is not an approver")
+
+    @app.get("/api/investigations")
+    def list_investigations():
+        return [{k: g[k] for k in ("investigation_id", "state", "objective", "requester", "parent_id", "children",
+                                   "consistency_check", "decision_hash", "insight_hash", "verdict")}
+                for g in (s.orch.get(i) for i in s.orch.swarms)]
+
+    @app.get("/api/investigations/{inv}/audit")
+    def audit(inv: str):
+        swarm_or_404(inv)
+        checkpoints = [c for c in s.ledger.export_checkpoints() if c["investigation_id"] == inv]
+        return {"investigation_id": inv, "verified": s.ledger.verify(inv),
+                "checkpoints": [c | {"valid": s.ledger.verify_checkpoint(c)} for c in checkpoints],
+                "events": [e.model_dump(mode="json") for e in s.ledger.events(inv)]}
+
+    @app.get("/api/catalog")
+    def catalog(q: str = ""):
+        words = q.lower().split()
+
+        def hit(obj) -> bool:
+            text = json.dumps(obj.model_dump(mode="json")).lower()
+            return all(w in text for w in words)
+        return {"capabilities": [c.model_dump() for c in s.market.capabilities() if hit(c)],
+                "agents": [c.model_dump() | {"quarantined": s.market.is_quarantined(c.agent_id)}
+                           for c in s.market.registry.cards() if hit(c)]}
+
+    @app.get("/api/capabilities/{capability}/candidates")
+    def candidates(capability: str):
+        if s.market.registry.capability(capability) is None:
+            raise HTTPException(404, f"no capability {capability}")
+        ctx = {"domain": s.settings["domain"], "llm_available": llm_available(s.llm)}
+        return s.market.rank(capability, ctx).model_dump()
+
+    @app.post("/api/agents/{agent_id}/reinstate")
+    def reinstate(agent_id: str, body: Actor):
+        approver_or_403(body.by)
+        try:
+            done = s.market.reinstate(agent_id, body.by, body.note)
+        except KeyError:
+            raise HTTPException(404, f"no agent {agent_id}") from None
+        if not done:
+            raise HTTPException(409, f"{agent_id} is not quarantined")
+        return {"agent_id": agent_id, "reinstated": True}
+
+    @app.post("/api/reset")
+    def reset(body: Actor):
+        approver_or_403(body.by)
+        running = [i for i, sw in s.orch.swarms.items() if sw.state.value not in ("DISSOLVED", "HALTED")]
+        if running:
+            raise HTTPException(409, f"finish or dissolve these first: {', '.join(running)}")
+        s.market.reset_scores(body.by)
+        return {"reset": True}
 
     app.mount("/", StaticFiles(directory=ROOT / "frontend" / "dist", html=True))
 
