@@ -37,7 +37,8 @@ def sse(text):
 
 
 def test_index_and_health(client):
-    assert client.get("/health").json() == {"status": "ok", "llm_configured": False, "llm_available": False}
+    assert client.get("/health").json() == {"status": "ok", "llm_configured": False,
+                                            "orchestrator_llm_configured": False, "llm_available": False}
     info = client.get("/api/info").json()
     assert info["domain"] == "third_party_risk" and "S1" in info["example_objectives"]
     page = client.get("/")
@@ -235,3 +236,44 @@ def test_demo_4_swap_reason_says_slow(client):
     events = client.get(f"/api/investigations/{inv}/audit").json()["events"]
     swap = [e for e in events if e["type"] == "recovery_decided" and e["payload"]["action"] == "swap"]
     assert swap and swap[-1]["payload"]["reason"].startswith("still too slow, with no usable result at L2")
+
+
+# ── Option B: a separate model for the orchestrator (ORCH_LLM_*) ────────────
+
+def _env(monkeypatch, **values):
+    for k in ("LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL", "ORCH_LLM_BASE_URL", "ORCH_LLM_API_KEY", "ORCH_LLM_MODEL"):
+        monkeypatch.delenv(k, raising=False)
+    for k, v in values.items():
+        monkeypatch.setenv(k, v)
+
+
+def test_orchestrator_shares_agents_llm_when_orch_model_unset(monkeypatch):
+    from swarm.app import build
+    _env(monkeypatch, LLM_BASE_URL="https://groq.example/v1", LLM_API_KEY="k1", LLM_MODEL="agents-model")
+    s = build()
+    assert s.orch_llm is s.llm and s.gateway.llm_client is s.llm
+
+
+def test_orchestrator_gets_its_own_llm(monkeypatch):
+    from swarm.app import build
+    _env(monkeypatch, LLM_BASE_URL="https://groq.example/v1", LLM_API_KEY="k1", LLM_MODEL="agents-model",
+         ORCH_LLM_BASE_URL="https://openai.example/v1", ORCH_LLM_API_KEY="k2", ORCH_LLM_MODEL="planner-model")
+    s = build()
+    assert (s.orch_llm.base_url, s.orch_llm.model) == ("https://openai.example/v1", "planner-model")
+    assert s.gateway.llm_client is s.llm and s.llm.model == "agents-model"   # L3 agents stay on LLM_*
+    assert s.orch.deps.llm is s.orch_llm and s.orch_llm.cache_dir.is_absolute()
+
+
+def test_orch_model_alone_replays_the_cache_without_a_key(monkeypatch):
+    from swarm.app import build
+    _env(monkeypatch, ORCH_LLM_MODEL="planner-model")
+    s = build()
+    assert s.orch_llm.model == "planner-model" and not s.orch_llm.api_key   # judges: recorded answers only
+
+
+def test_orch_key_without_model_is_refused(monkeypatch):
+    import pytest
+    from swarm.app import build
+    _env(monkeypatch, ORCH_LLM_API_KEY="k2")
+    with pytest.raises(ValueError, match="ORCH_LLM_MODEL"):
+        build()

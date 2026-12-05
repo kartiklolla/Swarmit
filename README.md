@@ -152,7 +152,8 @@ python code/scripts/run_demos.py "Is Meridian KYC's SOC 2 report current?"   # a
 |---|---|
 | `APP_PORT` | API port (8080) |
 | `CORS_ORIGINS` | browser origins allowed to call the API (`*` by default) |
-| `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` | any OpenAI-compatible endpoint (OpenAI, Groq, OpenRouter, Ollama); empty = no LLM |
+| `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` | the L3 agents' model (the gateway holds it): any OpenAI-compatible endpoint (OpenAI, Groq, OpenRouter, Ollama); empty = no LLM |
+| `ORCH_LLM_BASE_URL`, `ORCH_LLM_API_KEY`, `ORCH_LLM_MODEL` | optional: the orchestrator's own model (planner, intake), e.g. OpenAI while agents use Groq; `ORCH_LLM_MODEL` empty = share `LLM_*` |
 | `LLM_CACHE` | `readonly` (default): replay recorded LLM answers, call live only on a miss; `readwrite`: also record; `off`: always live |
 | `APPROVAL_TIMEOUT_S` | seconds a human request waits before it counts as denied (600) |
 | `APPROVERS` | names allowed to approve, review, reinstate and reset (comma-separated; default the demo reviewer) |
