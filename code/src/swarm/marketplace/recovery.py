@@ -53,6 +53,9 @@ from .registry import level_rank
 from .scoring import PASS_Q
 
 MAX_ATTEMPTS = 4
+# Plain words for the human reading a swap reason after an upgrade that did not help.
+STILL = {"slow": "still too slow", "quality": "still below the quality bar",
+         "quality+slow": "still too slow, with no usable result"}
 DECLINED = ("declined", "timeout", "denied")
 CRASHES = ("crash", "hang")
 
@@ -215,7 +218,8 @@ def decide(listing: Listing, grade: Grade | None, violations: list[Violation], h
 
     lower = _lower_level_attempt(prior, listing)
     if lower is not None and lower.get("r") is not None and grade.r <= lower["r"]:
-        return do_swap(f"upgrade to {listing[1]} did not improve the grade ({lower['r']} -> {grade.r})")
+        return do_swap(f"{STILL.get(trigger, trigger)} at {listing[1]}: the upgrade did not improve the grade "
+                       f"({lower['r']} -> {grade.r})")
 
     target = next_level(listing)
     declined = {as_listing(h["upgrade"]) for h in steps if h.get("decision") in DECLINED}

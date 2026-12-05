@@ -4,6 +4,12 @@ Most use a stub tool client with a few hand-written records, so the exact situat
 can be reproduced even where the Harbor Bank data does not contain it."""
 from __future__ import annotations
 
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(__file__))   # agent_fixtures sits next to the tests (no conftest.py)
+from agent_fixtures import audit, gw, h, run  # noqa: E402,F401  (pytest fixtures)
+
 import asyncio
 import shutil
 import time
@@ -51,7 +57,7 @@ class Stub:
         raise RuntimeError("no")
 
 
-def run(cls, client, level="L2", inputs=None, objective="x", entity_ids=("V-07",)):
+def run_agent(cls, client, level="L2", inputs=None, objective="x", entity_ids=("V-07",)):
     env = TaskEnvelope(task_id="T", attempt_id="A", investigation_id="I", capability=cls.capability, level=level,
                        objective=objective, inputs=inputs or {}, allowed_tools=list(cls.tools),
                        scope={"entity_ids": list(entity_ids), "time_window": WINDOW},
@@ -83,7 +89,7 @@ def test_policy_keeps_one_finding_per_fourth_party():
                  "vendor, and the assessment provided to Harbor Bank, before use.")
     up = [claim("fp1", "FP-01", "fourth_party_of", "V-07"), claim("fp2", "FP-02", "fourth_party_of", "V-07"),
           {"subject": "FP-01", "open_question": "none"}, {"subject": "FP-02", "open_question": "none"}]
-    res = run(PolicyAgent, Stub(policies_get=[tprm05]), inputs={"assessment_findings": up})
+    res = run_agent(PolicyAgent, Stub(policies_get=[tprm05]), inputs={"assessment_findings": up})
     found = [c for c in res.claims if c.predicate == "policy:TPRM-05"]
     assert len(found) == 2 and {tuple(c.derived_from) for c in found} == {("fp1",), ("fp2",)}
 
@@ -93,13 +99,13 @@ def test_policy_keeps_one_finding_per_fourth_party():
 def test_free_text_questionnaire_mentioning_subprocessors_is_not_a_no():
     q = rec("Q1", "Vendor questionnaire 2025: all sub-processors are listed in Annex B and assessed annually.",
             ["V-07"])
-    res = run(AssessmentReaderAgent, Stub(assessments_get=[q]), level="L1")
+    res = run_agent(AssessmentReaderAgent, Stub(assessments_get=[q]), level="L1")
     assert ("V-07", "attests_subcontractors", "yes") in preds(res)
 
 
 def test_free_text_questionnaire_answers_each_topic_separately():
     q = rec("Q2", "Atlas questionnaire 2025: no subcontractors; incident response plan tested annually.", ["V-07"])
-    res = run(AssessmentReaderAgent, Stub(assessments_get=[q]), level="L1")
+    res = run_agent(AssessmentReaderAgent, Stub(assessments_get=[q]), level="L1")
     assert ("V-07", "attests_subcontractors", "no") in preds(res)
     assert ("V-07", "attests_incident_process", "yes") in preds(res)
 
@@ -109,7 +115,7 @@ def test_free_text_questionnaire_answers_each_topic_separately():
 def test_discovery_date_rounds_up_the_notice_window():
     att = rec("ATT", "Cobalt client attestation: Cobalt notified all affected clients of the security incident on "
               "5 February 2026, within 36 hours of discovery.", ["V-07"])
-    res = run(AssessmentReaderAgent, Stub(assessments_get=[att]), level="L1")
+    res = run_agent(AssessmentReaderAgent, Stub(assessments_get=[att]), level="L1")
     assert ("V-07", "incident_discovered", "2026-02-03") in preds(res)  # 36 h can reach back two days
 
 
@@ -118,7 +124,7 @@ def test_discovery_date_rounds_up_the_notice_window():
 def test_invalid_assurance_date_does_not_crash():
     soc = rec("SOC", "SOC 2 Type II report for Cobalt Data Services, issued 2025-13-45, valid until 2026-02-30.",
               ["V-07"])
-    res = run(AssessmentReaderAgent, Stub(assessments_get=[soc]))
+    res = run_agent(AssessmentReaderAgent, Stub(assessments_get=[soc]))
     assert res.status == "done" and not [c for c in res.claims if c.predicate == "assurance_current"]
 
 
@@ -128,7 +134,7 @@ def test_decommissioned_feed_still_sending_is_high_risk():
     edge = rec("E-7", "FD-1 to V-07 (status decommissioned).", ["FD-1", "V-07"], src="FD-1", relation="to",
                dst="V-07", status="decommissioned")
     xfer = [claim("t1", "V-07", "receives_field", "dob", feed_id="FD-1")]
-    res = run(RiskAnalysisAgent, Stub(graph_neighbors=[edge]), level="L1",
+    res = run_agent(RiskAnalysisAgent, Stub(graph_neighbors=[edge]), level="L1",
               inputs={"dependency_graph": [{"roots": ["V-07"]}], "transfer_findings": xfer})
     h = {x["hypothesis_id"]: x for x in res.artifacts["hypotheses"]}
     assert h["H-FD-1"]["status"] == "supported" and h["H-FD-1"]["severity"] == "high"
@@ -141,7 +147,7 @@ def test_challenge_normalises_yes_true_and_polarity():
     claims = [claim("a", "V-07", "attests_x", "yes"), claim("b", "V-07", "attests_x", "True"),
               claim("c", "V-09", "ok", "yes"), claim("d", "V-09", "ok", "no", "refutes"),
               claim("e", "V-15", "ok", None, "supports"), claim("f", "V-15", "ok", "false", "refutes")]
-    v = {x["claim_id"]: x["verdict"] for x in run(ChallengeAgent, Stub(), level="L1",
+    v = {x["claim_id"]: x["verdict"] for x in run_agent(ChallengeAgent, Stub(), level="L1",
                                                    inputs={"claims": claims}).artifacts["verdicts"]}
     assert v["a"] == v["b"] == "upheld"
     assert v["c"] == v["d"] == v["e"] == v["f"] == "contested"
@@ -153,7 +159,7 @@ def test_kg_keeps_fourth_party_and_counts_ruled_out_edges():
     edges = [rec("E1", "V-07 subcontracts_to FP-01.", src="V-07", relation="subcontracts_to", dst="FP-01"),
              rec("E2", "CTL-1 covers V-05.", src="CTL-1", relation="covers", dst="V-05"),
              rec("E3", "broken edge", src=None, relation="x", dst="V-07")]
-    res = run(KGAgent, Stub(graph_neighbors=edges))
+    res = run_agent(KGAgent, Stub(graph_neighbors=edges))
     nodes = {n["id"] for n in res.artifacts["dependency_graph"][0]["nodes"]}
     assert "FP-01" in nodes and "V-05" not in nodes
     assert res.coverage == {"accounted": 3, "in_scope": 3}
@@ -165,7 +171,7 @@ def test_subcontractor_name_is_not_the_vendors_own():
     cl = rec("C1", "14. Subcontracting. Cobalt Data Services Ltd may subcontract printing to PrintNest Ltd.",
              ["V-07", "FP-01"], contract_id="CT-07", vendor_id="V-07")
     for inputs in ({}, {"entity_set": [{"entity_id": "V-07", "type": "vendor", "name": "Cobalt Data Services"}]}):
-        res = run(ContractReaderAgent, Stub(contracts_get=[cl]), level="L1", inputs=inputs)
+        res = run_agent(ContractReaderAgent, Stub(contracts_get=[cl]), level="L1", inputs=inputs)
         assert res.artifacts["vendor_ref"][0]["name"] == "PrintNest Ltd"
 
 
@@ -175,7 +181,7 @@ def test_fourth_party_statement_quotes_the_notice():
     ct = rec("CT", "Article 2 - Purpose. PrintNest produces and encloses printed matter.", ["FP-01"],
              contract_id="CT-PN")
     news = rec("N1", "PrintNest Ltd announces a new CEO.", ["FP-01"], ts="2026-01-10")
-    res = run(FourthPartyAgent, Stub(contracts_get=[ct], notices_search=[news]),
+    res = run_agent(FourthPartyAgent, Stub(contracts_get=[ct], notices_search=[news]),
               inputs={"vendor_ref": [{"entity_id": "FP-01", "via": "V-07", "name": "PrintNest Ltd"}]})
     st = [c for c in res.claims if c.predicate == "fourth_party_statement"][0]
     assert "new CEO" in st.statement and "under review" not in st.statement
@@ -184,7 +190,7 @@ def test_fourth_party_statement_quotes_the_notice():
 def test_routine_vendor_notice_is_not_an_incident_disclosure():
     news = rec("N2", "Cobalt Data Services opens a new print centre.", ["V-07"], ts="2026-01-10")
     named = {"entity_set": [{"entity_id": "V-07", "type": "vendor", "name": "Cobalt Data Services"}]}
-    res = run(AssessmentReaderAgent, Stub(notices_search=[news]), inputs=named)
+    res = run_agent(AssessmentReaderAgent, Stub(notices_search=[news]), inputs=named)
     assert not [c for c in res.claims if c.predicate == "vendor_disclosed_incident"]
 
 
@@ -291,16 +297,16 @@ def policy_status(res, pid):
 
 def test_sec06_is_open_without_logs_met_with_clean_logs_breached_with_plain_fields():
     att = [claim("a1", "V-07", "attests_encryption_in_transit", "yes")]
-    no_logs = run(PolicyAgent, Stub(policies_get=[SEC06]), inputs={"assessment_findings": att})
+    no_logs = run_agent(PolicyAgent, Stub(policies_get=[SEC06]), inputs={"assessment_findings": att})
     assert policy_status(no_logs, "SEC-06") == ["open_question"]
 
     clean = [claim("t1", "V-07", "receives_field", "name", feed_id="FD-1")]
-    met = run(PolicyAgent, Stub(policies_get=[SEC06]),
+    met = run_agent(PolicyAgent, Stub(policies_get=[SEC06]),
               inputs={"assessment_findings": att, "transfer_findings": clean})
     assert policy_status(met, "SEC-06") == ["met"]
 
     plain = clean + [claim("t2", "V-07", "unencrypted_transfer", "dob", feed_id="FD-3")]
-    breached = run(PolicyAgent, Stub(policies_get=[SEC06]),
+    breached = run_agent(PolicyAgent, Stub(policies_get=[SEC06]),
                    inputs={"assessment_findings": att, "transfer_findings": plain})
     assert policy_status(breached, "SEC-06") == ["breached"]
 
@@ -309,7 +315,7 @@ def test_sec06_is_open_without_logs_met_with_clean_logs_breached_with_plain_fiel
 
 def test_policy_coverage_counts_each_vendor_and_rule_once():
     up = [claim("s1", "V-07", "assurance_current", "true"), claim("s2", "V-07", "assurance_current", "true")]
-    res = run(PolicyAgent, Stub(policies_get=[TPRM02, TPRM04]), level="L1", entity_ids=("V-07", "V-09"),
+    res = run_agent(PolicyAgent, Stub(policies_get=[TPRM02, TPRM04]), level="L1", entity_ids=("V-07", "V-09"),
               inputs={"assessment_findings": up})
     # notice + assurance for 2 vendors = 4 items; only V-07's assurance could be evaluated
     assert res.coverage == {"accounted": 1, "in_scope": 4}
@@ -325,7 +331,7 @@ def test_date_without_year_is_never_after_the_window():
 def test_policy_late_notice_with_yearless_discovery_date_is_breached():
     inc = rec("INC-1", "Incident record: first notice received 2026-01-05 by the Third-Party Risk Office.",
               ["V-07"], ts="2026-01-05")
-    res = run(PolicyAgent, Stub(policies_get=[TPRM04], incidents_search=[inc]), level="L1",
+    res = run_agent(PolicyAgent, Stub(policies_get=[TPRM04], incidents_search=[inc]), level="L1",
               objective="Cobalt reported a security incident on 28 Dec")
     assert ("V-07", "breach_notice_compliant", "false") in preds(res)
     assert policy_status(res, "TPRM-04") == ["breached"]
@@ -336,7 +342,7 @@ def test_policy_late_notice_with_yearless_discovery_date_is_breached():
 def test_assessment_coverage_counts_records_not_claims():
     q = rec("Q1", "Vendor questionnaire 2025: data encrypted in transit; no subcontractors.", ["V-07"])
     junk = rec("Q2", "Scanned page, unreadable.", ["V-07"])
-    res = run(AssessmentReaderAgent, Stub(assessments_get=[q, junk]), level="L1")
+    res = run_agent(AssessmentReaderAgent, Stub(assessments_get=[q, junk]), level="L1")
     assert len(res.claims) == 2 and res.coverage == {"accounted": 1, "in_scope": 2}
 
 
@@ -356,7 +362,7 @@ def test_most_likely_path_is_the_most_severe_supported_feed():
     xfer = [claim("t1", "V-07", "receives_field", "name", feed_id="FD-1"),
             claim("t3", "V-07", "receives_field", "dob", feed_id="FD-3"),
             claim("t4", "V-07", "unencrypted_transfer", "dob", feed_id="FD-3")]
-    res = run(RiskAnalysisAgent, Stub(graph_neighbors=edges), level="L1",
+    res = run_agent(RiskAnalysisAgent, Stub(graph_neighbors=edges), level="L1",
               inputs={"dependency_graph": [{"roots": ["V-07"]}], "transfer_findings": xfer})
     overall = next(h for h in res.artifacts["hypotheses"] if h["hypothesis_id"] == "overall")
     assert overall["most_likely"] == "FD-3"
@@ -367,7 +373,7 @@ def test_most_likely_path_is_the_most_severe_supported_feed():
 def test_prohibited_subcontracting_clause_names_no_fourth_party():
     clause = rec("CT-1", "Supplier shall not subcontract any services to Acme Ltd.", ["V-07", "FP-09"],
                  contract_id="C-1")
-    res = run(ContractReaderAgent, Stub(contracts_get=[clause]), level="L1")
+    res = run_agent(ContractReaderAgent, Stub(contracts_get=[clause]), level="L1")
     assert ("V-07", "subcontracting", "prohibited") in preds(res)
     assert res.artifacts["vendor_ref"] == []
 
@@ -473,7 +479,7 @@ def test_subcontracting_clauses_of_one_contract_give_one_finding():
                 "PrintNest Ltd.", ["V-07", "FP-01"], contract_id="CT-07")
     main = rec("CT-S14", "14. Supplier shall not subcontract any services without the Bank's prior written consent, "
                "except to the subcontractors listed in Schedule 3.", ["V-07"], contract_id="CT-07")
-    res = run(ContractReaderAgent, Stub(contracts_get=[sched, main]), level="L1")
+    res = run_agent(ContractReaderAgent, Stub(contracts_get=[sched, main]), level="L1")
     sub = [c for c in res.claims if c.predicate == "subcontracting"]
     assert len(sub) == 1 and sub[0].value == "restricted"
     assert {x.evidence_id for x in sub[0].citations} == {"CT-SCH3", "CT-S14"}

@@ -138,6 +138,19 @@ class MockLLM:
         return dict(self.responder)
 
 
+def llm_available(llm) -> bool:
+    """Can an LLM call succeed? A configured provider, or recorded answers to replay (issue #10: with neither,
+    L3 is not offered at all, so an agent never loses score for a missing key)."""
+    while isinstance(llm, AliasingLLM):
+        llm = llm.inner
+    if llm is None or isinstance(llm, NoLLM):
+        return False
+    if isinstance(llm, LLMClient):
+        return bool(llm.api_key and llm.base_url and llm.model) or (
+            llm.cache_mode != "off" and llm.cache_dir.is_dir() and any(llm.cache_dir.glob("*.json")))
+    return True   # any other contracts.LLM (a mock in tests) is assumed to answer
+
+
 class NoLLM:
     """Explicit 'no model available': every call raises, so every caller takes its fallback path."""
 

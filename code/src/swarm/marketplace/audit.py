@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import threading
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import get_args
 
@@ -27,8 +28,9 @@ P1_EVENT_TYPES: frozenset[str] = frozenset({
 
 
 def event_body(e: Event) -> dict:
-    return {"seq": e.seq, "investigation_id": e.investigation_id, "type": e.type, "actor": e.actor,
+    body = {"seq": e.seq, "investigation_id": e.investigation_id, "type": e.type, "actor": e.actor,
             "payload": e.payload}
+    return body | {"ts": e.ts} if e.ts else body   # untimed events (older chains) hash as before
 
 
 def event_hash(body: dict, prev_hash: str) -> str:
@@ -68,7 +70,7 @@ class AuditLedger:
         chain = self._chains.setdefault(investigation_id, [])
         prev = chain[-1].hash if chain else GENESIS
         body = {"seq": len(chain), "investigation_id": investigation_id, "type": type, "actor": actor,
-                "payload": payload}
+                "payload": payload, "ts": datetime.now(timezone.utc).isoformat(timespec="milliseconds")}
         event = Event(**body, prev_hash=prev, hash=event_hash(body, prev))
         chain.append(event)
         return event

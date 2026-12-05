@@ -2,6 +2,12 @@
 the subprocess). Scenario facts asserted here come from the story in docs/PLAN.md §2.1."""
 from __future__ import annotations
 
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(__file__))   # agent_fixtures sits next to the tests (no conftest.py)
+from agent_fixtures import audit, gw, h, run  # noqa: E402,F401  (pytest fixtures)
+
 import json
 
 import pytest
