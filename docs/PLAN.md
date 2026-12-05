@@ -457,16 +457,18 @@ Goal types [v1 D5]: investigation → `risk_insight`; discovery → `coverage_ma
 | `vendors.get` | vendor_ids | internal |
 | `graph.neighbors` | entity_ids, hops, edge_types | internal |
 | `contracts.get` | vendor_id | internal |
-| `transfers.search` | vendor_ids?, fields?, window | internal |
+| `transfers.search` | vendor_ids, fields?, window | internal |
 | `assessments.get` | vendor_id | internal |
 | `notices.search` | query, window | public |
 | `incidents.search` | entity_ids, window | internal |
-| `changes.search` | entity_ids, window | internal (added by P4: RiskAnalysis needs CHG-2188 / CHG-2210) |
+| `changes.search` | entity_ids | internal (added by P4: RiskAnalysis needs CHG-2188 / CHG-2210; no window, change history is configuration state) |
 | `policies.get` | ids or topic | internal |
 | `taxonomy.get` | — | internal |
 | `datashare.count` | vendor_id, data_types | internal (aggregates, no PII) |
 | `customers.lookup` | customer_ids | **restricted-pii** |
 | `legal.notes` | matter_id | **restricted-privileged** |
+
+Entity filters (`vendor_id(s)`, `entity_ids`, `customer_ids`) are required; the gateway checks them against the grant's scope.
 
 All tools return `ToolResult`.
 
