@@ -15,15 +15,19 @@ Run the tests: `.venv/bin/python -m pytest -q` (venv at the repo root, gitignore
 
 | # | Section | Status |
 |---|---|---|
-| 0 | Setup, this file, fakes (`code/test/orchestrator/p2_fakes.py`, `conftest.py`) | ✅ done |
-| 1 | Models + LLM client (`models.py`, `llm.py`) | ⏭ next |
-| 2 | Intake (`vocab.py`, `intake.py`), paraphrase test | ☐ |
-| 3 | Planner (`planner.py`): LLM proposal, validation, backward chaining, gaps, fallback, plan cache | ☐ |
-| 4 | Swarm core, happy path (`blackboard.py`, `swarm.py`, `orchestrator.py`) | ☐ |
-| 5 | Recovery ladder, human gates (default deny), runtime recruitment (D6) | ☐ |
-| 6 | Challenge post-stage + consolidator (`consolidator.py`) | ☐ |
-| 7 | Review, child swarm, dissolution, decision hash, full demo-1 flow | ☐ |
-| 8 | (only if time) unvalidated LLM narrative; external access-escalation hook | ☐ |
+| 0 | Setup, this file, fakes (`code/test/orchestrator/p2_fakes.py`, `conftest.py`) | ✅ committed `d12d001` |
+| 1 | Models + LLM client (`models.py`, `llm.py`) | 🟡 written + tested, **not committed** (awaiting Sarthak's read-through) |
+| 2 | Intake (`vocab.py`, `intake.py`), paraphrase test | 🟡 written + tested, not committed |
+| 3 | Planner (`planner.py`): LLM proposal, validation, backward chaining, gaps, fallback, plan cache | 🟡 written + tested, not committed |
+| 4 | Swarm core (`deps.py`, `blackboard.py`, `swarm.py`, `orchestrator.py`) | 🟡 written + tested, not committed |
+| 5 | Recovery ladder, human gates (default deny), runtime recruitment (D6), dirty re-run | 🟡 written + tested, not committed |
+| 6 | Challenge post-stage + consolidator (`consolidator.py`) | 🟡 written + tested, not committed |
+| 7 | Review, child swarm, dissolution, decision hash, full demo-1 flow | 🟡 written + tested, not committed |
+| 8 | (only if time) unvalidated LLM narrative; external access-escalation hook | ☐ not started |
+
+Sections 1–7 were built in one go while Sarthak was away (Sarthak asked for that). 90 tests pass, stable over
+repeated runs. **Before anything else, Sarthak reads the explanation and approves; then commit** (one
+commit for 1–7, or split by file if preferred).
 
 **P2 "done when" (PLAN §11.2)**: each gets a `test_done_*` test, so `pytest -k done` lists them:
 1. demo-1-shaped flow reaches DISSOLVED (§7) · 2. an upgrade waits and is denied on timeout (§5) ·
@@ -34,6 +38,7 @@ Run the tests: `.venv/bin/python -m pytest -q` (venv at the repo root, gitignore
 
 ```
 orchestrator/
+  deps.py          OrchestratorDeps (what we're plugged into) + OrchestratorConfig (limits, timeouts)
   models.py        ObjectiveSpec, Plan, PlanNode, NodeState, SwarmState (+ transition table), RiskInsight
   llm.py           LLMClient (OpenAI-compatible, httpx, temp 0, file cache), MockLLM, LLMUnavailable
   vocab.py         requested-output keywords, output → required types, constants (caps, thresholds)
@@ -92,12 +97,50 @@ orchestrator/
     vocabulary: `encrypted_in_transit`, `breach_notice_timely`, `subcontractor`, `feeds_data`,
     `holds_data_types`, `records_held`, `exposure_path`, `taxonomy_class`.
   - `vendor_ref` artifact: `{vendor_id, name, source_evidence}`.
+  - Claim IDs must be unique within an investigation (our fakes use `{capability}:{n}`); the blackboard keys
+    claims by ID and `derived_from` refers to them.
   - Challenge output: artifact `verdicts: [{claim_id, verdict: supported|refuted|unsupported, reason}]`;
     its input is `inputs["claims"]` (claims as dicts).
 - **P4 Gateway/Data**
   - An entity alias index (lowercased alias → entity ID) built from `data/`.
   - Tokenizer signature `tokenize(text, root_investigation_id) -> str`, plus a vault seal hook.
   - `gateway.llm` should reuse P2's `LLMClient` (one cache, one key holder).
+
+## P4 has merged (pulled 2026-12-05): what their real data means for us
+
+Nothing in P4's push touches our folders or contracts.py. Things to wire or adjust at integration:
+- **Tokenizer argument order:** P4 has `gateway.tokenize(investigation_id, text)`; we call
+  `tokenize(text, root_id)`. In app.py: `tokenize=lambda text, root: gw.tokenize(root, text)`,
+  `seal_vault=gw.seal`.
+- **Entity index:** build it from `data/evidence/entities.jsonl` (`fields.name` + `fields.aliases`, lowercased → `id`).
+  Real IDs: Cobalt Data Services = `V-07`; PrintNest = `FP-01` (our fakes use V-12, which doesn't matter).
+- **Capabilities:** `data/registry/capabilities.yaml` matches §10.1, except that `risk.analyze` consumes an explicit list
+  (`dependency_graph, contract_findings, transfer_findings, assessment_findings`), not `*_findings`. The planner
+  and the ready-queue handle both. With the real list, RiskAnalysis no longer waits for Policy.
+- **Agent IDs** are lowercase-kebab (`contract-reader`, `transferlog-k`); only our fakes use other names.
+- PLAN §10.2 gained a `changes.search` tool (P3/P4 concern, not ours).
+
+## More decisions made while building 1–7
+
+- **Months are 365/12 days**, so "12 months" and "last year" give the same window and the same spec. (They
+  didn't at first; the paraphrase test caught it.)
+- **Runtime recruitment rule (D6):** when an agent posts an artifact type that *no current node consumes*,
+  every registered capability that consumes that type **and whose other inputs are already available** is
+  recruited (`need_detected`). This recruits FourthParty for `vendor_ref` but does not drag in Policy just
+  because ContractReader posted `contract_findings` in demo 2. Caps: depth ≤ 3, nodes ≤ 12.
+- **Dirty re-run:** if a new node later produces something a finished node consumes, that node re-runs once.
+- **AWAITING_HUMAN** is entered only when every live task is waiting on a human. It is re-checked whenever a
+  request opens or is answered, and whenever any task finishes.
+- **Violations ⇒ the result is discarded** (its claims and artifacts never reach the blackboard) and r = 0.
+  No upgrade is offered; that's the marketplace ladder's job, and our fake mirrors it.
+- **The audit only ever sees tokenized text** (`investigate` tokenizes before the first event; intake
+  extracts entities from the raw text in memory).
+- **Final review has no timeout** (humans decide; nothing defaults to approve). Upgrade gates use
+  `approval_timeout_s` (default 120 s) and default to deny.
+- **Fallback = LLM plan for every demo:** with no LLM, the planner produces exactly the same capability sets
+  for demos 1–4 (tested), so the offline sandbox shows the same swarms.
+- `review(..., rejected_claims=[...])` is an *extra optional* parameter on top of the Protocol, so blame can
+  be applied. It returns the child investigation ID on "further".
 
 ## Gotchas
 
@@ -107,6 +150,8 @@ orchestrator/
 
 ## Next step
 
-Section 1: `models.py` (ObjectiveSpec, Plan/PlanNode, NodeState/SwarmState and the legal-transition table,
-RiskInsight) and `llm.py` (LLMClient + cache + MockLLM). Tests: `code/test/orchestrator/test_llm.py`,
-`test_models.py`.
+1. Sarthak reviews sections 1–7 (explanation given in chat), then commit.
+2. Optional section 8: an LLM narrative in the insight, labelled "unvalidated"; a hook so P4's
+   `request_access` HumanRequests show up in `orchestrator.open_requests()` and are answered via `answer()`.
+3. Integration (with the team): app.py builds `OrchestratorDeps` from the real P1/P3/P4 objects and calls
+   `investigate / answer / review / get`. Check every item in "Cross-team items" against what they built.
