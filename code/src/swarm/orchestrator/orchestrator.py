@@ -31,15 +31,21 @@ class Orchestrator:
 
     # ── contracts.Orchestrator ──────────────────────────────────────────────
 
-    async def investigate(self, objective: str, requester: str, *, parent_id: str | None = None) -> str:
+    async def investigate(self, objective: str, requester: str, *, parent_id: str | None = None,
+                          consistency_check: bool = False) -> str:
+        """consistency_check=True marks a rerun the requester makes only to show the same objective gives the same
+        swarm and decision hash (demo 1b). It runs and is reviewed as usual, but competence is not settled at
+        dissolution, so the rerun doesn't move the scores later demos show (issue #13). Trust strikes still apply:
+        P1 applies those in on_failure, during the run."""
         inv = f"INV-{uuid.uuid4().hex[:12]}"     # unique across restarts (the audit DB persists); hashes exclude it
         root = self.swarms[parent_id].root_id if parent_id else inv
         tokenized = self.deps.tokenize(objective, root) if self.deps.tokenize else objective
         sw = Swarm(inv, objective, tokenized, requester, self.deps, self.config, self.planner, llm=self.llm,
-                   root_id=root, parent_id=parent_id, family_done=lambda: self._family_done(root))
+                   root_id=root, parent_id=parent_id, family_done=lambda: self._family_done(root),
+                   consistency_check=consistency_check)
         self.swarms[inv] = sw
         sw.emit("investigation_created", {"objective": tokenized, "requester": requester, "parent_id": parent_id,
-                                          "root_id": root})
+                                          "root_id": root, "consistency_check": consistency_check})
         self._tasks[inv] = asyncio.create_task(sw.run())
         return inv
 
@@ -85,7 +91,7 @@ class Orchestrator:
             "insight_markdown": render_markdown(sw.insight) if sw.insight else None,
             "insight_hash": sw.insight_hash, "decision_hash": sw.decision_hash() if sw.plan else None,
             "verdict": sw.verdict, "error": sw.error, "scope_entities": sw.scope_entities,
-            "audit_verified": sw.audit_verified, "sealed": sw.sealed,
+            "audit_verified": sw.audit_verified, "sealed": sw.sealed, "consistency_check": sw.consistency_check,
         }
 
     def open_requests(self, investigation_id: str | None = None) -> list[HumanRequest]:

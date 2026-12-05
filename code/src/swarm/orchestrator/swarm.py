@@ -77,8 +77,9 @@ class Swarm:
     def __init__(self, investigation_id: str, objective: str, tokenized: str, requester: str,
                  deps: OrchestratorDeps, config: OrchestratorConfig, planner: Planner, *,
                  llm: LLM | None = None, root_id: str | None = None, parent_id: str | None = None,
-                 family_done: Callable[[], bool] | None = None):
+                 family_done: Callable[[], bool] | None = None, consistency_check: bool = False):
         self.id, self.objective, self.tokenized, self.requester = investigation_id, objective, tokenized, requester
+        self.consistency_check = consistency_check   # demo-1b rerun: no competence settlement (issue #13)
         self.deps, self.config, self.planner, self.llm = deps, config, planner, llm
         self.root_id, self.parent_id = root_id or investigation_id, parent_id
         self.family_done = family_done          # True when the root and all its children are finished
@@ -666,10 +667,15 @@ class Swarm:
                 return False
             for o in self.outcomes:
                 o.setdefault("review", verdict)
-            changes = self.deps.marketplace.settle(self.id, sorted(self.outcomes, key=attempt_order))
+            if self.consistency_check:
+                changes, settlement = [], "skipped: consistency check"
+            else:
+                changes = self.deps.marketplace.settle(self.id, sorted(self.outcomes, key=attempt_order))
+                settlement = "settled"
             self.set_state(SwarmState.DISSOLVED, f"closed: {verdict}")
             self.sealed = self._seal()
             self.emit("swarm_dissolved", {"verdict": verdict, "grants_left": 0, "score_changes": changes,
+                                          "settlement": settlement,
                                           "insight_hash": self.insight_hash,
                                           "decision_hash": self.insight.decision_hash if self.insight else None,
                                           "children": self.children, "sealed": self.sealed})

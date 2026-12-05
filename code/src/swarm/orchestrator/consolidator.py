@@ -2,7 +2,7 @@
 
 - findings: claims with citations that Challenge did not refute
 - unsupported: claims with no citation, or refuted / marked unsupported by Challenge
-- contradictions: validated claims about the same (subject, predicate) that disagree on polarity or value
+- contradictions: validated claims that disagree (yes/no answers, opposite polarity, opposing predicates; issue #11)
 - gaps: capabilities nobody could supply, plus evidence an agent reported as incomplete
 - open questions: one per gap, contradiction and unsupported claim, for the human reviewer
 - confidence: a stated formula, so a reviewer can recompute it
@@ -15,6 +15,7 @@ from statistics import mean
 import json
 
 from swarm.contracts import LLM
+from swarm.orchestrator import vocab
 from swarm.orchestrator.models import ObjectiveSpec, RiskInsight
 
 CONFIDENCE_FORMULA = "mean(r of accepted results) × 0.9^gaps × 0.95^contradictions"
@@ -27,16 +28,45 @@ def _count(v) -> int:
         return 0
 
 
+def truth(value) -> str | None:
+    """'yes'/'True'/'y' -> 'true', 'no'/'false'/'n' -> 'false', anything else -> None (same rule as P3's agents)."""
+    v = str(value).strip().lower() if value is not None else ""
+    return "true" if v in ("yes", "true", "y") else "false" if v in ("no", "false", "n") else None
+
+
+def answer(c: dict) -> str:
+    """A yes/no claim's answer: its value if that is yes/no, else its polarity."""
+    return truth(c.get("value")) or ("true" if c.get("polarity") == "supports" else "false")
+
+
+def _sides(cs: list[dict]) -> list[dict]:
+    return [{k: c.get(k) for k in ("claim_id", "agent_id", "capability", "polarity", "value", "statement")}
+            for c in sorted(cs, key=lambda c: c["claim_id"])]
+
+
 def find_contradictions(claims: list[dict]) -> list[dict]:
-    groups: dict[tuple[str, str], list[dict]] = defaultdict(list)
+    """Issue #11, matching P3's Challenge agent so the report and the verdicts agree:
+    - yes/no claims (value yes/no/true/false, or no value) on the same (subject, predicate) conflict when their
+      answers differ, e.g. breach_notice_compliant true vs false;
+    - claims with any other value are separate statements (receives_field name / dob / address), so they
+      conflict only on opposite polarity for the same value;
+    - vocab.OPPOSING_PREDICATES pairs different predicates that contradict each other."""
+    groups: dict[tuple[str, str, str | None], list[dict]] = defaultdict(list)
     for c in claims:
-        groups[(c["subject"], c["predicate"])].append(c)
+        v = c.get("value")
+        groups[(c["subject"], c["predicate"], None if v is None or truth(v) else str(v))].append(c)
     out = []
-    for (subject, predicate), cs in sorted(groups.items()):
-        if len({(c["polarity"], c.get("value")) for c in cs}) > 1:
-            sides = [{k: c.get(k) for k in ("claim_id", "agent_id", "capability", "polarity", "value", "statement")}
-                     for c in sorted(cs, key=lambda c: c["claim_id"])]
-            out.append({"subject": subject, "predicate": predicate, "sides": sides})
+    for (subject, predicate, value), cs in sorted(groups.items(), key=lambda kv: (kv[0][0], kv[0][1], str(kv[0][2]))):
+        answers = {answer(c) for c in cs} if value is None else {c["polarity"] for c in cs}
+        if len(answers) > 1:
+            out.append({"subject": subject, "predicate": predicate, "sides": _sides(cs)})
+    for first, second in sorted(vocab.OPPOSING_PREDICATES.items()):
+        for subject in sorted({c["subject"] for c in claims}):
+            says = [c for c in claims if c["subject"] == subject and c["predicate"] == first and answer(c) == "true"]
+            shows = [c for c in claims if c["subject"] == subject and c["predicate"] == second
+                     and c["polarity"] == "supports"]
+            if says and shows:
+                out.append({"subject": subject, "predicate": f"{first} vs {second}", "sides": _sides(says + shows)})
     return out
 
 

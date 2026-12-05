@@ -19,10 +19,11 @@ Run the tests: `.venv/bin/python -m pytest -q` (venv at the repo root, gitignore
 | 8 | P4 alignment + access escalation + unvalidated narrative + data loaders (`registry.py`) | ✅ committed |
 | 9 | Fixes from the independent review (/code-review + 3 reviewer agents) | ✅ committed |
 | 10 | Fixes from the second /code-review (4 commits) | ✅ committed |
-| 11 | Follow-ups from the team's comments on #3 (P4) and #5 (P1) | ✅ built, tested |
+| 11 | Follow-ups from the team's comments on #3 (P4) and #5 (P1) | ✅ merged (PR #9) |
+| 12 | #11 contradictions, #13 consistency-check rerun, real-parts flow test | ✅ built, tested |
 
 The orchestrator part is feature-complete against PLAN §11.2. What remains is integration (app.py, with the team).
-Tests: 215 in the whole repo (167 of them P2's; 48 contract + P4 gateway), stable over repeated runs.
+Tests: 455 in the whole repo (177 of them P2's), stable over repeated runs.
 
 **P2 "done when" (PLAN §11.2)**: each gets a `test_done_*` test, so `pytest -k done` lists them:
 1. demo-1-shaped flow reaches DISSOLVED (§7) · 2. an upgrade waits and is denied on timeout (§5) ·
@@ -89,9 +90,9 @@ orchestrator/
   - Settle outcomes P2 sends: `{task_id, attempt_id, listing, capability, r, grade, claim_ids, blamed}`.
 - **P3 Agents**
   - The host opens the grant.
-  - Contradiction detection groups claims by `(subject, predicate)`, so agents must share a predicate
-    vocabulary: `encrypted_in_transit`, `breach_notice_timely`, `subcontractor`, `feeds_data`,
-    `holds_data_types`, `records_held`, `exposure_path`, `taxonomy_class`.
+  - Contradictions use P3's Challenge rule (Section 12). Predicates are P3's real ones (`receives_field`,
+    `unencrypted_transfer`, `attests_encryption_in_transit`, `breach_notice_compliant`, `subcontracting`,
+    `exposure_path`, ...); opposing pairs live in `vocab.OPPOSING_PREDICATES`.
   - `vendor_ref` artifact: `{vendor_id, name, source_evidence}`.
   - Claim IDs must be unique within an investigation (our fakes use `{capability}:{n}`); the blackboard keys
     claims by ID and `derived_from` refers to them.
@@ -115,6 +116,28 @@ Nothing in P4's push touches our folders or contracts.py. Things to wire or adju
   and the ready-queue handle both. With the real list, RiskAnalysis no longer waits for Policy.
 - **Agent IDs** are lowercase-kebab (`contract-reader`, `transferlog-k`); only our fakes use other names.
 - PLAN §10.2 gained a `changes.search` tool (P3/P4 concern, not ours).
+
+## Section 12: issues #11 and #13, and the real-parts test (2026-12-06)
+
+- **#11, contradictions** (`consolidator.find_contradictions`), the same rule as P3's Challenge agent, so the
+  report and the verdicts agree:
+  - Yes/no claims (value yes/no/true/false, or none) on the same (subject, predicate) conflict when the answers differ.
+  - Claims with any other value are separate statements (`receives_field` name / dob / address), so they
+    conflict only on opposite polarity for the *same* value.
+  - `vocab.OPPOSING_PREDICATES` pairs predicates that contradict each other: `attests_encryption_in_transit`
+    (yes) vs `unencrypted_transfer` on the same subject. Reported as predicate `"A vs B"`.
+  - Real demo 1: 5 contradictions (4 bogus, the encryption one missing) → exactly 2; confidence 0.696 → 0.812.
+  - The fakes now use P3's real predicates for the demo-1 claims.
+  - Known: if Challenge runs at L2 and *refutes* the attestation, it moves to "unsupported" and the pair is
+    no longer listed as a contradiction (Challenge's own `attestation_contradicted` finding shows it instead).
+- **#13, demo 1b moved the scores.** We chose option 1: `investigate(..., consistency_check=True)`. The run,
+  review and audit are unchanged, but `settle()` is not called; `swarm_dissolved` has `score_changes: []` and
+  `settlement: "skipped: consistency check"`. No P1 change needed. Trust strikes still apply (P1 does them in
+  `on_failure`). Option 3 (run 1b last) would break 1b's same-hash check, because O outranks K after demo 4.
+- **`test_real_parts.py`** (P1's suggestion on #5): our orchestrator plus P1's real marketplace and ledger,
+  P3's real agents (`InProcessAgentHost`) and P4's real gateway and data, no LLM. It checks #11 on real output,
+  §5.3's numbers for the demo script with 1b as a consistency check, and that each demo dissolves with a
+  verified audit chain. ~1 s.
 
 ## Section 11: follow-ups from the team's issue comments (2026-12-05)
 
@@ -289,9 +312,9 @@ What changed in P2:
 
 ## Next step (updated)
 
-1. Push `orchestrator` and open the PR into main (all commits are local so far).
-2. Integration (team): app.py wiring as in `registry.py`'s docstring; real P1 marketplace + P3 host replace the
-   fakes; re-check every item under "Cross-team items" (P1 ctx keys, history shape; P3 claim predicates and IDs).
+1. Integration (team): app.py wiring as in `registry.py`'s docstring (`test_real_parts.wire()` is a working copy).
+   The demo script must pass `consistency_check=True` for demo 1b.
+2. #10 (P4): once the gateway gets an LLM, add the contract-reader L3 check (85 → 90) to `test_real_parts.py`.
 
 ## Old next-step notes
 

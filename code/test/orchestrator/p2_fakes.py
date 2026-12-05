@@ -343,18 +343,17 @@ def default_result(env: TaskEnvelope, world: World) -> AgentResult:
         arts = {"contract_findings": [{"clause": "subcontracting", "value": "PrintNest"}],
                 "vendor_ref": [{"vendor_id": "V-12", "name": "PrintNest", "source_evidence": "CT-7"}]}
     elif c == "evidence.transfers.scan":
-        claims = [claim(world, env, 1, "feed:FD-3", "encrypted_in_transit", "false", polarity="refutes",
-                        evidence_id="TR-1")]
+        claims = [claim(world, env, 1, "vendor:V-07", "unencrypted_transfer", "dob", evidence_id="TR-1")]
         arts = {"transfer_findings": [{"feed": "FD-3", "field": "dob", "encrypted": False}]}
     elif c == "evidence.assessment.read":
-        claims = [claim(world, env, 1, "feed:FD-3", "encrypted_in_transit", "true", evidence_id="AS-1"),
-                  claim(world, env, 2, "vendor:V-07", "breach_notice_timely", "2026-02-04", evidence_id="AS-2")]
+        claims = [claim(world, env, 1, "vendor:V-07", "attests_encryption_in_transit", "yes", evidence_id="AS-1"),
+                  claim(world, env, 2, "vendor:V-07", "breach_notice_compliant", "true", evidence_id="AS-2")]
         arts = {"assessment_findings": [{"vendor": "V-07", "soc2": "expired 2025-11"}]}
     elif c == "third_party.fourth_party.assess":
         claims = [claim(world, env, 1, "vendor:V-12", "holds_data_types", "name,address", evidence_id="FP-1")]
         arts = {"assessment_findings": [{"vendor": "V-12", "data_types": ["name", "address"]}]}
     elif c == "policy.check":
-        claims = [claim(world, env, 1, "vendor:V-07", "breach_notice_timely", "2026-02-09", polarity="refutes",
+        claims = [claim(world, env, 1, "vendor:V-07", "breach_notice_compliant", "false", polarity="refutes",
                         evidence_id="POL-4")]
         arts = {"policy_findings": [{"policy": "TPRM-04", "result": "breach of 72h notice"}]}
     elif c == "risk.analyze":
