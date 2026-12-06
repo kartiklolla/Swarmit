@@ -97,6 +97,8 @@ Everything they do is written to one tamper-evident **audit ledger**.
 
 ## 3. One investigation, end to end
 
+![Data flow](DataFlow.png)
+
 1. **Intake.** The objective becomes an `ObjectiveSpec`; PII is tokenized.
 2. **Plan.** The planner proposes and validates capabilities; unmet types become gaps.
 3. **Recruit.** For each capability, `marketplace.select(capability, ctx)` filters every listing, ranks the
