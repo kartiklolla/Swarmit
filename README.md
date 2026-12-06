@@ -116,6 +116,10 @@ Other questions about the six vendors work the same way, e.g. *"Is Meridian KYC'
 ## Architecture
 ![SwarmIt architecture](artifacts/arch/architecture.png)
 
+**Data flow:**
+
+![SwarmIt data flow](artifacts/arch/data_flow.png)
+
 Full walkthrough: [`artifacts/arch/ARCHITECTURE.md`](artifacts/arch/ARCHITECTURE.md). Four parts make up one
 service. The orchestrator (P2) turns the question into a plan and runs the swarm; the marketplace (P1) ranks
 agents, grades their results, decides recovery and keeps the audit ledger; each agent (P3) runs in its own
