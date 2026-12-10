@@ -1,7 +1,5 @@
 # Architecture: Harbor Bank Agent Swarm Marketplace
 
-Team T41 · UC09 Agent Swarm Marketplace
-
 ![Architecture diagram](architecture.png)
 
 The diagram source is [`architecture.excalidraw`](architecture.excalidraw). To edit it, open it at
@@ -168,7 +166,7 @@ There are at most 4 attempts per task. A declined upgrade is never offered again
 
 ## 6. Consistency
 
-The judges' requirement is *same task ⇒ same swarm*:
+The requirement is *same task ⇒ same swarm*:
 - Filters, ranking, grading, recovery and scoring are pure deterministic code; human answers are inputs.
 - The planner LLM runs at temperature 0, returns only IDs from a closed list, and is cached by meaning
   (`ObjectiveSpec` hash), not wording. A paraphrase test checks this.
@@ -200,7 +198,7 @@ state ⇒ same swarm*. The decision record explains every change of choice.
   - P1: candidates, selection, grades, recovery, scores, quarantine;
   - P3: agent spawned and killed;
   - P4: grants, tool calls, served evidence, denials, LLM calls.
-- `AUDIT_COVERAGE` maps each judge requirement (discovery, selection, delegation, data use, evidence, results,
+- `AUDIT_COVERAGE` maps each audit requirement (discovery, selection, delegation, data use, evidence, results,
   disagreements, assembly, reviewer actions, dissolution) to the events that prove it. The end-to-end test
   checks that they all appear.
 - `checkpoint()` runs after `swarm_dissolved`, so it covers the whole chain. It can be Ed25519-signed and

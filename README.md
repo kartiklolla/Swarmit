@@ -1,6 +1,6 @@
 # SwarmIt: an agent swarm marketplace for vendor incident investigations
 
-**SwarmIt** is team T41's solution to UC09 "Agent Swarm Marketplace: Digital Workforce": a marketplace of AI
+**SwarmIt** is an agent swarm marketplace (a "digital workforce"): a marketplace of AI
 agents that a bank's investigator can call with one plain-language question. An orchestrator forms a temporary
 swarm of agents for that question, supervises it, and dissolves it, with a human approving every consequential
 step and a tamper-evident audit trail of everything that happened.
@@ -129,8 +129,8 @@ hash-chained audit ledger, which the UI reads.
 
 ## How to run
 ```bash
-git clone https://github.com/ewfx/codeiton26-uc09-t41.git
-cd codeiton26-uc09-t41
+git clone https://github.com/kartiklolla/Swarmit.git
+cd Swarmit
 cp .env.example .env              # add an LLM key if you have one; it runs without one
 
 # Docker (the expected path): API on http://localhost:8080
@@ -302,7 +302,6 @@ eligible.
   - OFL-1.1: the Fontsource fonts.
 
 ## Team
-Team T41 ([`submission.yaml`](submission.yaml)):
 - [kartiklolla](https://github.com/kartiklolla): synthetic data, gateway (access control, personal-data
   tokens, LLM proxy), integration (API, Docker)
 - [sarthak0707git](https://github.com/sarthak0707git): orchestrator (intake, planner, swarm runtime,

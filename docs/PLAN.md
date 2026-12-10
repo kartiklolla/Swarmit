@@ -1,4 +1,4 @@
-# UC09 Agent Swarm Marketplace — Team T41 build plan
+# SwarmIt build plan
 
 Every decision carries a source tag:
 
@@ -577,14 +577,14 @@ packaging prep (Dockerfile draft, README sections) on a separate branch.
 2. **Demo 1 end-to-end test**: this is the review gate.
 3. Tests for demos 2–4.
 4. Dockerfile (non-root, HEALTHCHECK, `DB_PATH`, tini), `.env.example`, README (endpoints, env vars,
-   threat model), `bash .github/scripts/self-check.sh`.
+   threat model).
 5. **UI: decided at the end** [brief]. It only reads the `Event` stream, so any choice works.
 6. Deck, architecture diagram, demo video.
 
 `.env.example` [new; providers are swappable, brief]:
 ```
 APP_PORT=8080
-LLM_BASE_URL=        # provider endpoint (judges put theirs here)
+LLM_BASE_URL=        # provider endpoint
 LLM_API_KEY=
 LLM_MODEL=           # orchestrator planner + L3 agents
 LLM_CACHE=readonly   # readwrite while recording demo runs

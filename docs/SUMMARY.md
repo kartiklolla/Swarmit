@@ -1,6 +1,6 @@
 # SwarmIt: two-page summary
 
-Team T41, UC09 Agent Swarm Marketplace. Details and evidence for every figure: [`README.md`](../README.md).
+Details and evidence for every figure: [`README.md`](../README.md).
 
 ## What it does
 An investigator types one plain-language question about a vendor incident. An orchestrator turns it into the
